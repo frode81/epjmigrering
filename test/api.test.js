@@ -448,6 +448,18 @@ test('sikkerhetshoder settes på alle svar', async () => {
   }
 });
 
+test('QR-innlogging: kamera er tillatt kun for egen side, og QR-leseren serveres lokalt', async () => {
+  const r = await fetch(base + '/');
+  const pp = r.headers.get('permissions-policy');
+  assert.match(pp, /camera=\(self\)/);
+  assert.match(pp, /microphone=\(\)/);
+  assert.match(pp, /geolocation=\(\)/);
+  const js = await fetch(base + '/vendor/jsQR.js');
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type'), /javascript/);
+  assert.match(await js.text(), /jsQR/);
+});
+
 test('ALLOW_IPS: hele appen er stengt for andre IP-er', async () => {
   const run = async (allowIps) => {
     const app = createApp(openDb(':memory:'), { allowIps });

@@ -32,6 +32,16 @@ const ls = {
   get(k,d=null){try{const v=localStorage.getItem('epjmig:'+k);return v==null?d:JSON.parse(v);}catch{return d;}},
   set(k,v){try{localStorage.setItem('epjmig:'+k,JSON.stringify(v));}catch{}}
 };
+/* Lys/mørk (funksjoner i theme.js: themePref(), setTheme()) */
+const THEMES = [['system','System'],['light','Lys'],['dark','Mørk']];
+function themeBtn(){
+  const dark = getComputedStyle(document.documentElement).colorScheme === 'dark';
+  const ic = dark
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+  const label = dark ? 'Bytt til lys modus' : 'Bytt til mørk modus';
+  return `<button class="theme-btn" data-act="themeToggle" title="${label}" aria-label="${label}">${ic}</button>`;
+}
 function timeStr(ms){ if(!ms) return ''; const d=new Date(ms); const today=new Date(); const same=d.toDateString()===today.toDateString();
   return same ? d.toLocaleTimeString('nb-NO',{hour:'2-digit',minute:'2-digit'}) : d.toLocaleDateString('nb-NO',{day:'numeric',month:'short'})+' '+d.toLocaleTimeString('nb-NO',{hour:'2-digit',minute:'2-digit'}); }
 function startOfDay(ms=Date.now()){const d=new Date(ms);d.setHours(0,0,0,0);return d.getTime();}
@@ -473,7 +483,7 @@ function render(){
   const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}">${v.i}<span>${v.t}</span></a>`).join('');
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
   $('#bnav').classList.toggle('hidden', !loggedIn);
-  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>` : '');
+  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${themeBtn()}` : '');
   const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
   document.title = (t ? t+' · ' : '') + 'EPJ-migrering';
   const app = $('#app');
@@ -492,6 +502,7 @@ function render(){
   // ark og bekreftelse ligger i eget lag – flyttes aldri, så animasjoner spilles bare én gang
   morph($('#overlay'), (loggedIn && S.view==='migrer' && S.configLoaded) ? sheetView(rows(), now()) + celebrateView() : '');
   document.body.classList.toggle('locked', !!S.sheet);
+  document.body.classList.toggle('authing', S.authChecked && !loggedIn && !S.screen);
 }
 function loadingView(){
   if (S.stale) return `<div class="empty" data-key="v-load" style="padding:80px 0">Får ikke kontakt med serveren ennå. Sjekk nettverket – siden prøver videre av seg selv.</div>`;
@@ -512,17 +523,91 @@ function authView(){
       <div class="field"><label for="sPw2">Gjenta passord</label><input class="input" id="sPw2" name="password2" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
       <button class="btn primary" type="submit" ${S.authBusy?'disabled':''}>${S.authBusy?'Oppretter…':'Opprett koordinator og logg inn'}</button>
     </form></div></div>`;
-  return `<div class="auth fade" data-key="v-login"><div class="card">
+  return `<div class="auth login fade" data-key="v-login"><div class="card">
     <div class="logo">${IC.logo}</div>
-    <h1>Logg inn</h1>
-    <p class="sub">EPJ-migrering · gammel → ny EPJ</p>
+    <h1>EPJ-migrering</h1>
+    <p class="sub">Logg inn for å fortsette</p>
     <form data-form="login" autocomplete="on">${err}
-      <div class="field"><label for="lUser">Brukernavn</label><input class="input" id="lUser" name="username" data-keep required autocomplete="username" autocapitalize="off" spellcheck="false"></div>
-      <div class="field"><label for="lPw">Passord</label><input class="input" id="lPw" name="password" type="password" data-keep required autocomplete="current-password"></div>
+      <div class="field"><label for="lUser">Brukernavn</label><input class="input" id="lUser" name="username" placeholder="Brukernavn" data-keep required autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label for="lPw">Passord</label><input class="input" id="lPw" name="password" type="password" placeholder="Passord" data-keep required autocomplete="current-password"></div>
       <button class="btn primary" type="submit" ${S.authBusy?'disabled':''}>${S.authBusy?'Logger inn…':'Logg inn'}</button>
     </form>
-    <p class="note-sm" style="margin-top:14px">Har du ikke konto? Be koordinatoren om å opprette en til deg.</p></div></div>`;
+    <div class="or"><span>eller</span></div>
+    <button class="btn tint" type="button" data-act="qrScan" ${S.authBusy?'disabled':''}>${ICN.qr.replace('<svg','<svg width="20" height="20"')} Logg inn med QR-kode</button>
+    <p class="note-sm auth-foot">Har du ikke konto? Be koordinatoren om å opprette en til deg.</p></div></div>`;
 }
+/* ---------- QR-innlogging: skann innloggings-QR (laget av koordinator) med kameraet ----------
+   QR-koden inneholder <adresse>/#inn=<engangstoken>. Tokenet sendes til /api/login-link, som er
+   uendret (engangsbruk, utløp, hastighetsbegrensning). Bare koder med gyldig token-format sendes. */
+let scanState = null;
+function tokenFromQr(text){
+  const m = /#inn=([A-Za-z0-9_-]{20,100})$/.exec(String(text).trim());
+  return m ? m[1] : null;
+}
+function loadJsQR(){
+  if (window.jsQR) return Promise.resolve();
+  return new Promise((ok,fail)=>{ const s=document.createElement('script'); s.src='vendor/jsQR.js'; s.onload=ok; s.onerror=()=>fail(new Error('jsQR')); document.head.appendChild(s); });
+}
+function stopScan(){
+  const st = scanState; scanState = null;
+  if (!st) return;
+  st.stopped = true; cancelAnimationFrame(st.raf);
+  if (st.stream) st.stream.getTracks().forEach(t=>t.stop());
+  st.el.remove();
+  document.removeEventListener('keydown', st.onKey);
+}
+async function startScan(){
+  if (scanState) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext){
+    S.authErr = 'Kameraet krever en sikker tilkobling (https). Logg inn med brukernavn og passord.'; render(); return;
+  }
+  const el = document.createElement('div');
+  el.className = 'scan-bg'; el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-label','Skann QR-kode');
+  el.innerHTML = `<div class="scan"><div class="scan-view"><video playsinline muted></video><div class="scan-frame"></div></div><div class="scan-msg" aria-live="polite">Starter kamera …</div><button class="btn" type="button">Avbryt</button></div>`;
+  document.body.appendChild(el);
+  const st = scanState = {el, stream:null, raf:0, stopped:false, onKey:e=>{ if (e.key==='Escape') stopScan(); }};
+  document.addEventListener('keydown', st.onKey);
+  el.querySelector('button').onclick = stopScan;
+  const msg = t=>{ const m = el.querySelector('.scan-msg'); if (m) m.textContent = t; };
+  try{
+    await loadJsQR();
+    st.stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1280}}, audio:false});
+  }catch(e){
+    if (st.stopped) return; // brukeren avbrøt
+    stopScan();
+    S.authErr = e && e.name==='NotAllowedError'
+      ? 'Kameratilgang ble avslått. Tillat kamera i nettleseren, eller logg inn med brukernavn og passord.'
+      : 'Kunne ikke starte kameraet. Logg inn med brukernavn og passord.';
+    render(); return;
+  }
+  if (st.stopped){ st.stream.getTracks().forEach(t=>t.stop()); return; }
+  const v = el.querySelector('video'); v.srcObject = st.stream; await v.play().catch(()=>{});
+  msg('Hold QR-koden foran kameraet');
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d',{willReadFrequently:true});
+  let last = 0, warned = 0;
+  const tick = t=>{
+    if (st.stopped) return;
+    st.raf = requestAnimationFrame(tick);
+    if (t-last < 120 || v.readyState < 2 || !v.videoWidth) return;
+    last = t;
+    const sc = Math.min(1, 640/v.videoWidth);
+    cv.width = Math.round(v.videoWidth*sc); cv.height = Math.round(v.videoHeight*sc);
+    cx.drawImage(v,0,0,cv.width,cv.height);
+    const img = cx.getImageData(0,0,cv.width,cv.height);
+    const code = window.jsQR(img.data, cv.width, cv.height, {inversionAttempts:'dontInvert'});
+    if (!code || !code.data) return;
+    const token = tokenFromQr(code.data);
+    if (!token){ if (t-warned > 2500){ warned = t; msg('Dette er ikke en innloggings-QR for denne appen.'); } return; }
+    stopScan(); qrLogin(token);
+  };
+  st.raf = requestAnimationFrame(tick);
+}
+async function qrLogin(token){
+  S.authBusy = true; S.authErr = ''; render();
+  try{ const r = await api('POST','/api/login-link',{token}); S.authBusy = false; await afterLogin(r.user); }
+  catch(e){ S.authBusy = false; S.authErr = e.status ? (e.message||'Lenken virker ikke.') : 'Får ikke kontakt med serveren. Prøv igjen.'; render(); }
+}
+addEventListener('pagehide', stopScan);
 async function afterLogin(user){
   S.me = user; setRole(); S.authErr=''; S.setupNeeded=false;
   // husk åpen bruker bare for samme konto på denne enheten
@@ -556,6 +641,11 @@ function kontoView(){
         <div class="grow"><div style="font-weight:700;font-size:18px">${esc(me.name)}</div><div class="sub">${esc(me.username)} · ${esc(ROLE_LABEL[me.role]||me.role)}</div></div></div>
       <p class="note-sm" style="margin:14px 0 0">${esc(ROLE_HELP[me.role]||'')}. Du har behandlet <b>${fmt(mineTotal)}</b> brukere.</p>
       <button class="btn ghost" data-act="logout" style="margin-top:14px;width:100%">Logg ut</button>
+    </div>
+    <div class="card pad">
+      <h2>Utseende</h2>
+      <div class="segctl" role="radiogroup" aria-label="Utseende">${THEMES.map(([v,l])=>`<button role="radio" aria-checked="${themePref()===v}" class="${themePref()===v?'on':''}" data-act="theme" data-t="${v}">${l}</button>`).join('')}</div>
+      <p class="note-sm" style="margin:10px 0 0">Lys eller mørk, eller følg innstillingen på enheten.</p>
     </div>
     <div class="card pad">
       <h2>Bytt passord</h2>
@@ -1390,6 +1480,9 @@ const ACT = {
   logPage: t=>{ S.logSide = Math.max(1, S.logSide + +t.dataset.d); loadLog(); },
   myLogPage: t=>{ S.mySide = Math.max(1, S.mySide + +t.dataset.d); loadMyLog(); },
   myLogClear: ()=>{ S.myQ=''; S.mySide=1; loadMyLog(); render(); },
+  qrScan: ()=>startScan(),
+  theme: t=>{ setTheme(t.dataset.t); render(); },
+  themeToggle: ()=>{ const dark = getComputedStyle(document.documentElement).colorScheme === 'dark'; setTheme(dark ? 'light' : 'dark'); render(); },
   dashMode: t=>{ S.dashMode=t.dataset.m; ls.set('dashMode',S.dashMode); S.dashDay=0; render(); },
   dayStep: t=>{ const d=+t.dataset.d; S.dashDay = d===0 ? 0 : Math.max(0, S.dashDay+d); render(); },
   sort: t=>{ S.sortAvd=t.dataset.sort; ls.set('sortAvd',S.sortAvd); render(); },
@@ -1455,7 +1548,7 @@ const FORM = {
 };
 function haptic(ms=8){ /* ms kan være tall eller mønster */ try{ if (navigator.vibrate) navigator.vibrate(ms); }catch{} }
 document.addEventListener('click', e=>{
-  const t = e.target.closest('[data-act]'); if (!t || !($('#app').contains(t) || $('#overlay').contains(t))) return;
+  const t = e.target.closest('[data-act]'); if (!t || !($('#app').contains(t) || $('#overlay').contains(t) || $('#topUser').contains(t))) return;
   if (t.disabled) return;
   const f = ACT[t.dataset.act]; if (!f) return;
   if (t.dataset.act!=='noop' || e.target===t) e.preventDefault();

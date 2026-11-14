@@ -255,7 +255,7 @@ td.r,th.r{text-align:right}
 #tip{position:fixed;z-index:100;pointer-events:none;background:var(--ink);color:var(--plane);font-size:12.5px;padding:8px 10px;border-radius:9px;max-width:260px;line-height:1.45;opacity:0;transition:opacity .1s;white-space:pre-line}
 #tip.on{opacity:1}
 /* ---------- admin ---------- */
-.adm{display:grid;gap:16px}
+.adm{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .adm-tabs{justify-self:start;max-width:100%;overflow-x:auto}
 .adm-tabs button{white-space:nowrap}
 .drop{display:block;border:2px dashed var(--axis);border-radius:14px;padding:28px 16px;text-align:center;cursor:pointer;transition:all .15s}
@@ -401,7 +401,7 @@ body.authing{background:var(--plane)}
 .daynav .iconbtn{font-size:22px;line-height:1}
 
 /* ---- fullskjerm: innholdet fyller hele skjermen, bredde og høyde (skaleres i app.js) ---- */
-html.fs main{max-width:none}
+html.fs main,html.fs .top-in,html.fs .banner{max-width:none}
 
 /* ---- storskjerm (skjermlenke uten innlogging) ---- */
 body.screen .tabs, body.screen #topUser, body.screen .bnav{display:none !important}
@@ -490,3 +490,57 @@ body.screen .app, body.screen #app{padding-bottom:24px}
 
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px}
 .pager .ibtns{display:flex;gap:8px}
+
+/* medarbeidertabellen: kort per konto på smale skjermer (ingen sideveis scrolling) */
+@media (max-width:700px){
+  .stbl-wrap{overflow:visible;border:0;background:none}
+  .stbl-bar{padding:0 0 12px}
+  .stbl-bar + .stbl{border-top:0}
+  .stbl,.stbl tbody{display:block}
+  .stbl thead{display:none}
+  .stbl tr{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center;padding:14px;margin-bottom:10px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+  .stbl td,.stbl tbody tr:first-child td{display:block;border:0;padding:0;white-space:normal}
+  .stbl tbody tr:hover td{background:none}
+  .stbl td.r{text-align:left}
+  .stbl .c-name{grid-column:1;grid-row:1}
+  .stbl .c-status{grid-column:2;grid-row:1;justify-self:end}
+  .stbl .c-role{grid-column:1/-1;grid-row:2}
+  .stbl .c-role select.input{width:100%}
+  .stbl tbody tr td[data-l]{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--ink-2)}
+  .stbl td[data-l]::before{content:attr(data-l);color:var(--ink-3)}
+  .stbl .c-act{grid-column:1/-1;padding-top:6px;border-top:1px solid var(--line);margin-top:4px}
+  .stbl .c-act .ibtns{justify-content:flex-start!important;gap:8px}
+  .stbl .ibtn{width:44px;height:44px;background:var(--surface-2)}
+  .stbl tr.off td:not(:last-child){opacity:.6}
+}
+a.btn{text-decoration:none}
+
+/* lange lister på oversikten: scroll inni kortet (vanlig visning), side for side (infoskjerm/fullskjerm) */
+.scrolly{max-height:min(460px,60vh);overflow:auto;overscroll-behavior:contain}
+.tbl-wrap.scrolly th{position:sticky;top:0;z-index:1;background:var(--surface)}
+.pgnote{margin-left:8px;font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:0;white-space:nowrap}
+tr.fill td{border:0;visibility:hidden}
+.row.fill{visibility:hidden}
+/* feiring på oversikten */
+.fw{position:fixed;inset:0;width:100vw;height:100vh;z-index:70;pointer-events:none}
+.dc{position:fixed;z-index:71;left:0;right:0;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:18px;padding:0 20px 36px;pointer-events:none;text-align:center}
+.dc.big{justify-content:center;padding-bottom:0}
+.dc-hero{padding:clamp(18px,2.4vw,36px) clamp(24px,3.4vw,56px);border-radius:32px;background:color-mix(in srgb,var(--plane) 80%,transparent);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);animation:celeUp .5s cubic-bezier(.2,.9,.25,1)}
+.dc-t{font-size:clamp(30px,5vw,64px);font-weight:800;letter-spacing:-.03em}
+.dc-m{font-size:clamp(16px,2vw,26px);color:var(--ink-2);margin-top:6px}
+.dc.big .dc-card{margin-top:10px}
+@media (max-width:700px){.dc{padding-bottom:calc(84px + env(safe-area-inset-bottom))}.dc.big{padding-bottom:0}}
+.dc-card{display:flex;align-items:center;gap:clamp(14px,1.6vw,22px);width:min(100%,clamp(380px,38vw,640px));text-align:left;padding:clamp(14px,1.6vw,22px) clamp(18px,2vw,28px) clamp(14px,1.6vw,22px) clamp(14px,1.6vw,22px);background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:24px;box-shadow:0 20px 60px rgba(0,0,0,.28);animation:celeUp .4s cubic-bezier(.2,.9,.25,1)}
+.dc-ok{flex:none;width:clamp(48px,4.6vw,76px);height:clamp(48px,4.6vw,76px)}
+.dc-ok circle{fill:var(--good);transform-origin:center;animation:pop .45s cubic-bezier(.3,1.6,.5,1) both}
+.dc-ok path{fill:none;stroke:#fff;stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:40;stroke-dashoffset:40;animation:draw .35s .22s ease-out forwards}
+.dc-body{min-width:0;flex:1}
+.dc-h{font-size:clamp(17px,1.7vw,26px);font-weight:700;letter-spacing:-.02em}
+.dc-l{display:flex;align-items:baseline;gap:10px;margin-top:5px;font-size:clamp(13px,1.3vw,19px);min-width:0}
+.dc-who{font-weight:700;flex:none}
+.dc-avd{color:var(--ink-2);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc-n{flex:none;color:var(--ink-3);font-weight:600}
+.dc-bar{height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden;margin-top:12px}
+.dc-bar span{display:block;height:100%;background:var(--good);border-radius:3px;transition:width .6s ease}
+.dc-s{font-size:clamp(12px,1.1vw,16px);color:var(--ink-3);margin-top:6px}
+@media (prefers-reduced-motion:reduce){.dc *,.dc{animation-duration:.01ms!important;animation-delay:0s!important}}

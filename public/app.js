@@ -123,8 +123,15 @@ function name(id){
 
 /* ================= data sync ================= */
 function applyRows(list){
+  // oversikten (egen visning eller infoskjerm) feirer brukere som nettopp ble ferdige hos noen andre
+  let fresh = null, b0 = null, avd0 = null;
+  if ((S.screen || S.view==='dashboard') && S.configLoaded && !document.hidden){
+    fresh = list.filter(r=>{ if (r.deleted || r.status!=='ferdig' || !r.doneAt || now()-r.doneAt>60e3) return false; const p=S.data.get(r.id); return !(p && p.status==='ferdig'); });
+    if (fresh.length){ b0 = doneIn(null); avd0 = {}; for (const r of fresh){ const k=String(r.avd); if (!(k in avd0)) avd0[k]=doneIn(k); } } else fresh = null;
+  }
   for (const r of list){ if (r.deleted) S.data.delete(r.id); else S.data.set(r.id, r); }
   S.ver++; schedule();
+  if (fresh) dashCelebrate(fresh, b0, avd0);
 }
 function setUsers(list){ S.names = {}; for (const u of list||[]) S.names[u.id] = u.name; }
 async function loadState(){
@@ -500,7 +507,7 @@ function render(){
   else html = migView();
   morph(app, html);
   // ark og bekreftelse ligger i eget lag – flyttes aldri, så animasjoner spilles bare én gang
-  morph($('#overlay'), (loggedIn && S.view==='migrer' && S.configLoaded) ? sheetView(rows(), now()) + celebrateView() : '');
+  morph($('#overlay'), (loggedIn && S.view==='migrer' && S.configLoaded) ? sheetView(rows(), now()) + celebrateView() : (loggedIn && S.view==='dashboard' && S.configLoaded ? dcView() : ''));
   document.body.classList.toggle('locked', !!S.sheet);
   document.body.classList.toggle('authing', S.authChecked && !loggedIn && !S.screen);
 }
@@ -915,7 +922,121 @@ function dayBounds(off){
   const b = new Date(a); b.setDate(b.getDate()+1);
   return [a.getTime(), b.getTime()];
 }
+/* ---------- mange avdelinger / medarbeidere / avvik ----------
+   Vanlig visning: hele listen, med scrolling inni kortet (kortene vokser ikke). Infoskjerm og fullskjerm
+   kan ikke scrolles: der vises en fast mengde per side, og siden bytter av seg selv hvert ROTATE_MS. */
+const ROTATE_MS = 10000;
+const fixedLayout = ()=> !!S.screen || !!document.fullscreenElement;
+let rotWanted = false, rotTick = 0;
+function paged(items, size){
+  const fixed = fixedLayout();
+  if (!fixed || items.length<=size) return {items, pages:1, page:0, fixed, size, total:items.length};
+  rotWanted = true;
+  const pages = Math.ceil(items.length/size);
+  const page = Math.floor(Date.now()/ROTATE_MS) % pages;
+  return {items:items.slice(page*size,(page+1)*size), pages, page, fixed, size, total:items.length};
+}
+const pageNote = p => p.pages>1 ? `<span class="pgnote">Side ${p.page+1} av ${p.pages} · ${fmt(p.total)} totalt</span>` : '';
+const scrolly = p => p.fixed ? '' : ' scrolly';
+// tomme rader på siste side holder høyden lik, så fullskjerm-skaleringen ikke hopper
+const fillRows = (p, mk) => p.pages>1 ? Array.from({length:p.size-p.items.length}, mk).join('') : '';
+setInterval(()=>{ if (!rotWanted || document.hidden || S.view!=='dashboard') return; const k = Math.floor(Date.now()/ROTATE_MS); if (k!==rotTick){ rotTick=k; schedule(); } }, 1000);
+
+/* ---------- feiring på oversikten når noen fullfører en bruker ---------- */
+const isDone = r => r.status==='ferdig' || r.status==='avvik';
+function doneIn(avd){ let n=0, t=0; for (const r of S.data.values()){ if (avd!=null && String(r.avd)!==avd) continue; t++; if (isDone(r)) n++; } return {n, t}; }
+let dcT = null;
+function dashCelebrate(fresh, b0, avd0){
+  const b1 = doneIn(null);
+  const step = x=>Math.floor(10*x.n/Math.max(1,x.t));
+  const avdDone = Object.keys(avd0).filter(k=>{ const a=doneIn(k); return a.t>0 && a.n>=a.t && avd0[k].n<avd0[k].t; });
+  const all = b1.t>0 && b1.n>=b1.t && b0.n<b0.t;
+  const pctUp = b1.t>=20 && step(b1)>step(b0);
+  const stats = `${fmt(b1.n)} av ${fmt(b1.t)} behandlet · ${Math.floor(pct(b1.n,b1.t))} %`;
+  const active = S.dc && S.dc.until>Date.now() ? S.dc : null;
+  let c;
+  if (all) c = {kind:'big', title:'Alle brukere er behandlet! 🎉', msg:`${fmt(b1.t)} av ${fmt(b1.t)} er ferdig eller har avvik.`};
+  else if (avdDone.length) c = {kind:'big', title:`${avdDone.map(avdName).join(' og ')} er ferdig!`, msg:`Alle brukere i ${avdDone.length>1?'avdelingene':'avdelingen'} er behandlet.`};
+  else if (pctUp) c = {kind:'big', title:`${step(b1)*10} % behandlet!`, msg:'Fortsett det gode arbeidet.'};
+  else if (active && active.kind==='big') return;
+  else c = {kind:'n', title:'Ny bruker ferdig'};
+  // hvem og hvor: en linje per avdeling (nyeste sist), akkumulert mens varselet står
+  const items = (active ? active.items : []).map(x=>({...x}));
+  for (const r of fresh){
+    const k = String(r.avd), a = doneIn(k), who = name(r.doneBy) || 'Noen';
+    let it = items.find(x=>x.k===k);
+    if (!it){ it = {k, avd:avdName(k), who:[], cnt:0}; items.push(it); }
+    it.cnt++; it.n = a.n; it.t = a.t; if (!it.who.includes(who)) it.who.push(who);
+  }
+  const cnt = fresh.length + (active && active.kind==='n' ? active.cnt : 0);
+  if (c.kind==='n') c.title = cnt===1 ? 'Ny bruker ferdig' : `${cnt} nye brukere ferdig`;
+  c.cnt = cnt; c.items = items.slice(-3); c.total = {n:b1.n, t:b1.t};
+  const dur = c.kind==='big' ? 8000 : 6000;
+  S.dc = {...c, stats, key:'dc'+Date.now(), until:Date.now()+dur};
+  if (c.kind==='big') fireworks(26, 6500); else fireworks(Math.min(4, 1+Math.ceil(fresh.length/2)), 1600);
+  clearTimeout(dcT); dcT = setTimeout(()=>{ S.dc=null; render(); }, dur);
+  schedule();
+}
+
+/* fyrverkeri på canvas: lett, uten biblioteker. Flere kall mens det pågår forlenger showet. */
+const FW = {cv:null, cx:null, parts:[], rockets:[], queue:[], raf:0, last:0, w:0, h:0, dpr:1};
+const FW_COLORS = ['#34c759','#2f7de1','#ffb020','#ff5a7a','#b36bff','#ffffff','#5ee0d0'];
+function fireworks(bursts, spanMs){
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const t = performance.now();
+  for (let i=0;i<bursts;i++) FW.queue.push(t + (bursts>1 ? i*spanMs/bursts : 0) + Math.random()*spanMs/Math.max(1,bursts)*.6);
+  if (FW.cv) return;
+  const cv = FW.cv = document.createElement('canvas');
+  cv.className = 'fw'; cv.setAttribute('aria-hidden','true');
+  document.body.appendChild(cv); FW.cx = cv.getContext('2d');
+  const size = ()=>{ FW.dpr = Math.min(2, devicePixelRatio||1); FW.w = innerWidth; FW.h = innerHeight; cv.width = FW.w*FW.dpr; cv.height = FW.h*FW.dpr; };
+  size(); FW.last = t; FW.raf = requestAnimationFrame(fwTick);
+}
+function fwBurst(x, y, color, n){
+  const hue2 = FW_COLORS[Math.floor(Math.random()*FW_COLORS.length)];
+  for (let i=0;i<n;i++){
+    const a = Math.random()*Math.PI*2, v = (.6+Math.random()*.4) * (FW.h*.55) * (Math.random()<.5?1:.7);
+    FW.parts.push({x, y, vx:Math.cos(a)*v*.9, vy:Math.sin(a)*v*.9, life:1, dec:.45+Math.random()*.35, c:i%3===0?hue2:color, r:1.6+Math.random()*1.8});
+  }
+}
+function fwTick(t){
+  const {cx, w, h, dpr} = FW, dt = Math.min(.05, (t-FW.last)/1000); FW.last = t;
+  while (FW.queue.length && FW.queue.some(q=>q<=t)){
+    const i = FW.queue.findIndex(q=>q<=t); FW.queue.splice(i,1);
+    const tx = w*(.12+Math.random()*.76), ty = h*(.12+Math.random()*.38);
+    FW.rockets.push({x:tx+(Math.random()-.5)*w*.1, y:h, tx, ty, c:FW_COLORS[Math.floor(Math.random()*FW_COLORS.length)]});
+  }
+  cx.setTransform(1,0,0,1,0,0); cx.globalCompositeOperation = 'destination-out'; cx.fillStyle = 'rgba(0,0,0,.22)'; cx.fillRect(0,0,w*dpr,h*dpr);
+  cx.globalCompositeOperation = 'lighter'; cx.setTransform(dpr,0,0,dpr,0,0);
+  for (const r of FW.rockets){
+    const dx = r.tx-r.x, dy = r.ty-r.y, d = Math.hypot(dx,dy), step = Math.min(d, h*1.1*dt);
+    r.x += dx/d*step; r.y += dy/d*step;
+    cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(r.x, r.y, 2, 0, 7); cx.fill();
+    if (d-step < 4){ r.done = true; fwBurst(r.x, r.y, r.c, 64); }
+  }
+  FW.rockets = FW.rockets.filter(r=>!r.done);
+  for (const p of FW.parts){
+    p.vx *= 1-1.6*dt; p.vy = p.vy*(1-1.6*dt) + h*.22*dt; p.x += p.vx*dt; p.y += p.vy*dt; p.life -= p.dec*dt;
+    if (p.life > 0){ cx.globalAlpha = Math.max(0,p.life); cx.fillStyle = p.c; cx.beginPath(); cx.arc(p.x, p.y, p.r*Math.max(.4,p.life), 0, 7); cx.fill(); }
+  }
+  cx.globalAlpha = 1; FW.parts = FW.parts.filter(p=>p.life>0);
+  if (FW.queue.length || FW.rockets.length || FW.parts.length) FW.raf = requestAnimationFrame(fwTick);
+  else { FW.cv.remove(); FW.cv = FW.cx = null; }
+}
+/* Stor overskrift ved milepæler, og et diskret infokort nederst med hvem som ble ferdig og hvor langt avdelingen har kommet. */
+function dcView(){
+  const c = S.dc; if (!c) return '';
+  const big = c.kind==='big', p = c.total.t ? c.total.n/c.total.t*100 : 0;
+  const lines = c.items.map(it=>{ const who = it.who.slice(0,3).join(', ') + (it.who.length>3?' +'+(it.who.length-3):'');
+    return `<div class="dc-l"><span class="dc-who">${esc(who)}</span><span class="dc-avd">${esc(it.avd)}</span><span class="dc-n num">${fmt(it.n)}/${fmt(it.t)}</span></div>`; }).join('');
+  return `<div class="dc ${big?'big':''}" data-key="${c.key}" role="status" aria-live="polite">
+    ${big?`<div class="dc-hero"><div class="dc-t">${esc(c.title)}</div>${c.msg?`<div class="dc-m">${esc(c.msg)}</div>`:''}</div>`:''}
+    <div class="dc-card"><svg class="dc-ok" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg>
+      <div class="dc-body"><div class="dc-h">${big?esc(c.items.length?'Sist ferdig':c.title):esc(c.title)}</div>${lines}
+        <div class="dc-bar"><span style="width:${p.toFixed(1)}%"></span></div><div class="dc-s">${esc(c.stats)}</div></div></div></div>`;
+}
 function dagView(){
+  rotWanted = false;
   const all = rows(), t = now();
   const off = S.dashDay, [d0,d1] = dayBounds(off);
   const done = all.filter(r=>(r.status==='ferdig'||r.status==='avvik') && r.doneAt>=d0 && r.doneAt<d1);
@@ -941,6 +1062,7 @@ function dagView(){
   const ppl = {}; for (const r of done){ const p=ppl[r.doneBy]||(ppl[r.doneBy]={id:r.doneBy,n:0,avvik:0}); p.n++; if(r.status==='avvik') p.avvik++; }
   const people = Object.values(ppl).sort((a,b)=>b.n-a.n);
   const avv = done.filter(r=>r.status==='avvik').sort((a,b)=>b.doneAt-a.doneAt);
+  const pA = paged(per.filter(a=>a.n||a.rest), 8), pP = paged(people, 6), pV = paged(avv, 4);
   const empty = `<p class="note-sm" style="padding:8px 2px">Ingen behandlet ${off===0?'ennå i dag':'denne dagen'}.</p>`;
   return `<div class="fade" data-key="v-dashboard-dag">
   ${dashHead(t)}
@@ -956,19 +1078,20 @@ function dagView(){
     </div>
     <div class="card pad span-12"><h2>Behandlet per time</h2>${barChart(bars,'Behandlede brukere per time')}</div>
     <div class="card pad span-8">
-      <h2>Avdelinger</h2>
-      ${per.some(a=>a.n)?`<div class="tbl-wrap"><table><thead><tr><th>Avdeling</th><th class="avd-bar">Behandlet</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Gjenstår totalt</th></tr></thead>
-        <tbody>${per.filter(a=>a.n||a.rest).map(a=>`<tr><td><b style="font-weight:600">${esc(a.navn)}</b></td><td class="avd-bar"><div class="bar"><span class="seg-ferdig" style="width:${a.n/maxN*100}%"></span></div></td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.rest)}</td></tr>`).join('')}</tbody></table></div>`:empty}
+      <h2>Avdelinger ${pageNote(pA)}</h2>
+      ${per.some(a=>a.n)?`<div class="tbl-wrap${scrolly(pA)}"><table><thead><tr><th>Avdeling</th><th class="avd-bar">Behandlet</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Gjenstår totalt</th></tr></thead>
+        <tbody>${pA.items.map(a=>`<tr><td><b style="font-weight:600">${esc(a.navn)}</b></td><td class="avd-bar"><div class="bar"><span class="seg-ferdig" style="width:${a.n/maxN*100}%"></span></div></td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.rest)}</td></tr>`).join('')}${fillRows(pA,()=>'<tr class="fill" aria-hidden="true"><td colspan="5">&nbsp;</td></tr>')}</tbody></table></div>`:empty}
     </div>
     <div class="card pad span-4 people">
-      <h2>Medarbeidere</h2>
-      ${people.length?people.map(p=>`<div class="row"><div class="avatar">${esc(initials(name(p.id)))}</div><div class="grow"><div style="font-weight:600">${esc(name(p.id))}</div>${p.avvik?`<div class="rsub">${fmt(p.avvik)} avvik</div>`:''}</div><b class="num" style="font-size:20px">${fmt(p.n)}</b></div>`).join(''):empty}
+      <h2>Medarbeidere ${pageNote(pP)}</h2>
+      <div class="${scrolly(pP).trim()}">${people.length?pP.items.map(p=>`<div class="row"><div class="avatar">${esc(initials(name(p.id)))}</div><div class="grow"><div style="font-weight:600">${esc(name(p.id))}</div>${p.avvik?`<div class="rsub">${fmt(p.avvik)} avvik</div>`:''}</div><b class="num" style="font-size:20px">${fmt(p.n)}</b></div>`).join('')+fillRows(pP,()=>'<div class="row fill" aria-hidden="true"><div class="avatar">&nbsp;</div><div class="grow"><div>&nbsp;</div></div><b class="num" style="font-size:20px">&nbsp;</b></div>'):empty}</div>
     </div>
-    ${avv.length?`<div class="card pad span-12"><h2>Avvik ${off===0?'i dag':'denne dagen'} <span class="badge avvik" style="margin-left:6px">${fmt(avv.length)}</span></h2><div>${avv.map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${hm(r.doneAt)}</div></div></div>`).join('')}</div></div>`:''}
+    ${avv.length?`<div class="card pad span-12"><h2>Avvik ${off===0?'i dag':'denne dagen'} <span class="badge avvik" style="margin-left:6px">${fmt(avv.length)}</span> ${pageNote(pV)}</h2><div class="${scrolly(pV).trim()}">${pV.items.map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${hm(r.doneAt)}</div></div></div>`).join('')}</div></div>`:''}
   </div></div>`;
 }
 function dashView(){
   if (S.dashMode==='dag' && !S.screen) return dagView();
+  rotWanted = false;
   const all = rows(), t = now();
   const c = counts(all, t);
   const behandlet = c.ferdig + c.avvik;
@@ -989,11 +1112,13 @@ function dashView(){
   const per = avdKeys().map(k=>{ const list = all.filter(r=>r._avd===k); const cc = counts(list, t); return {k, navn:avdName(k), ...cc, p:pct(cc.ferdig+cc.avvik, cc.total)}; });
   const sorters = {navn:(a,b)=>a.navn.localeCompare(b.navn,'nb'), p:(a,b)=>b.p-a.p || a.navn.localeCompare(b.navn,'nb'), ny:(a,b)=>b.ny-a.ny, avvik:(a,b)=>b.avvik-a.avvik};
   per.sort(sorters[S.sortAvd]||sorters.navn);
+  if (fixedLayout()) per.sort((a,b)=>b.avvik-a.avvik || (b.ny+b.pagar)-(a.ny+a.pagar) || a.navn.localeCompare(b.navn,'nb')); // uten scrolling: det som trenger mest først
   // per person
   const ppl = {};
   for (const r of doneRows){ const p = ppl[r.doneBy] || (ppl[r.doneBy]={id:r.doneBy,total:0,today:0,avvik:0}); p.total++; if (r.doneAt>=sod) p.today++; if(r.status==='avvik') p.avvik++; }
   const people = Object.values(ppl).sort((a,b)=>b.today-a.today || b.total-a.total);
   const avvik = all.filter(r=>r.status==='avvik').sort((a,b)=>(b.doneAt||0)-(a.doneAt||0));
+  const pA = paged(per, 8), pP = paged(people, 6), pV = paged(avvik.slice(0,100), 4);
 
   const kpi = (l,v,s,color) => `<div class="card kpi"><div class="l">${color?`<i style="background:${color}"></i>`:''}${l}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`;
   const thS = (k,l,cls='') => `<th class="sort ${cls}" data-act="sort" data-sort="${k}">${l}${S.sortAvd===k?' ↓':''}</th>`;
@@ -1017,18 +1142,18 @@ function dashView(){
       ${kpi('Estimat', estDays==null?'–':(estDays===0?'Ferdig':'~'+fmt(estDays)+' d'), avgDay?`snitt ${fmt(Math.round(avgDay))} per arbeidsdag`:'for lite data ennå')}
     </div>
     <div class="card pad span-8">
-      <h2>Status per avdeling</h2>
-      ${per.length?`<div class="tbl-wrap"><table>
+      <h2>Status per avdeling ${pageNote(pA)}</h2>
+      ${per.length?`<div class="tbl-wrap${scrolly(pA)}"><table>
         <thead><tr>${thS('navn','Avdeling')}<th class="avd-bar">Fremdrift</th>${thS('p','Behandlet','r')}<th class="r">Ferdig</th>${thS('avvik','Avvik','r')}<th class="r">Pågår</th>${thS('ny','Gjenstår','r')}</tr></thead>
-        <tbody>${per.map(a=>`<tr><td><b style="font-weight:600">${esc(a.navn)}</b></td><td class="avd-bar">${segBar(a)}</td><td class="r num"><b>${Math.floor(a.p)} %</b></td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.pagar)}</td><td class="r num">${fmt(a.ny)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Ingen avdelinger ennå.</div>'}
+        <tbody>${pA.items.map(a=>`<tr><td><b style="font-weight:600">${esc(a.navn)}</b></td><td class="avd-bar">${segBar(a)}</td><td class="r num"><b>${Math.floor(a.p)} %</b></td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.pagar)}</td><td class="r num">${fmt(a.ny)}</td></tr>`).join('')}${fillRows(pA,()=>'<tr class="fill" aria-hidden="true"><td colspan="6">&nbsp;</td></tr>')}</tbody></table></div>`:'<div class="empty">Ingen avdelinger ennå.</div>'}
     </div>
     <div class="card pad span-4 people">
-      <h2>Medarbeidere</h2>
-      ${people.length?people.slice(0,12).map(p=>`<div class="row"><div class="avatar">${esc(initials(name(p.id)))}</div><div class="grow"><div style="font-weight:600">${esc(name(p.id))}</div><div class="rsub">${fmt(p.total)} totalt${p.avvik?` · ${fmt(p.avvik)} avvik`:''}</div></div><div style="text-align:right"><b class="num" style="font-size:18px">${fmt(p.today)}</b><div class="rsub">i dag</div></div></div>`).join(''):'<div class="empty">Ingen har fullført brukere ennå.</div>'}
+      <h2>Medarbeidere ${pageNote(pP)}</h2>
+      <div class="${scrolly(pP).trim()}">${people.length?pP.items.map(p=>`<div class="row"><div class="avatar">${esc(initials(name(p.id)))}</div><div class="grow"><div style="font-weight:600">${esc(name(p.id))}</div><div class="rsub">${fmt(p.total)} totalt${p.avvik?` · ${fmt(p.avvik)} avvik`:''}</div></div><div style="text-align:right"><b class="num" style="font-size:18px">${fmt(p.today)}</b><div class="rsub">i dag</div></div></div>`).join('')+fillRows(pP,()=>'<div class="row fill" aria-hidden="true"><div class="avatar">&nbsp;</div><div class="grow"><div>&nbsp;</div><div class="rsub">&nbsp;</div></div><div><b class="num" style="font-size:18px">&nbsp;</b></div></div>'):'<div class="empty">Ingen har fullført brukere ennå.</div>'}</div>
     </div>
     <div class="card pad span-7"><h2>Behandlet per dag · siste 14 dager</h2>${dayChart(days)}</div>
-    <div class="card pad span-5"><h2>Avvik til oppfølging ${avvik.length?`<span class="badge avvik" style="margin-left:6px">${fmt(avvik.length)}</span>`:''}</h2>
-      ${S.screen?`<p class="sub" style="margin:4px 0 0">${avvik.length?`${fmt(avvik.length)} ${avvik.length===1?'bruker':'brukere'} trenger oppfølging. Detaljer vises kun for innloggede.`:'Ingen avvik registrert.'}</p>`:avvik.length?`<div style="max-height:340px;overflow:auto">${avvik.slice(0,100).map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${timeStr(r.doneAt)}</div></div>${S.readOnly?'':`<button class="btn sm ghost" data-act="reopen" data-reopen="${esc(r._id)}">Gjenåpne</button>`}</div>`).join('')}</div>`:'<div class="empty">Ingen avvik registrert 👍</div>'}
+    <div class="card pad span-5"><h2>Avvik til oppfølging ${avvik.length?`<span class="badge avvik" style="margin-left:6px">${fmt(avvik.length)}</span>`:''} ${pageNote(pV)}</h2>
+      ${S.screen?`<p class="sub" style="margin:4px 0 0">${avvik.length?`${fmt(avvik.length)} ${avvik.length===1?'bruker':'brukere'} trenger oppfølging. Detaljer vises kun for innloggede.`:'Ingen avvik registrert.'}</p>`:avvik.length?`<div class="${scrolly(pV).trim()}">${pV.items.map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${timeStr(r.doneAt)}</div></div>${S.readOnly?'':`<button class="btn sm ghost" data-act="reopen" data-reopen="${esc(r._id)}">Gjenåpne</button>`}</div>`).join('')}</div>`:'<div class="empty">Ingen avvik registrert 👍</div>'}
     </div>
   </div></div>`;
 }
@@ -1180,14 +1305,14 @@ function usersCard(){
       : u.online ? '<span class="pill-on"><span class="dot on"></span>Online</span>'
       : '<span class="pill-off"><span class="dot"></span>Offline</span>';
     return `<tr class="${u.active?'':'off'}" data-key="u${u.id}">
-      <td><b style="font-weight:600">${esc(u.name)}</b>${me?' <span class="muted">(deg)</span>':''}<div class="rsub">${esc(u.username)}</div></td>
-      <td><select class="input" data-chg="uRole" data-uid="${u.id}" ${u.active?'':'disabled'} aria-label="Rolle for ${esc(u.name)}">${roleOpts(u.role)}</select></td>
-      <td>${status}</td>
-      <td>${c?`<span class="conn-ip">${esc(c.ip||'ukjent')}</span>${u.conns.length>1?` <span class="rsub">+${u.conns.length-1}</span>`:''}`:'<span class="rsub">–</span>'}</td>
-      <td>${c?esc(c.device):'<span class="rsub">–</span>'}</td>
-      <td class="r num">${fmt(u.behandlet)}</td>
-      <td class="rsub">${u.online?'Nå':(u.last_login?timeStr(u.last_login):'Aldri innlogget')}</td>
-      <td class="r"><div class="ibtns" style="justify-content:flex-end">
+      <td class="c-name"><b style="font-weight:600">${esc(u.name)}</b>${me?' <span class="muted">(deg)</span>':''}<div class="rsub">${esc(u.username)}</div></td>
+      <td class="c-role"><select class="input" data-chg="uRole" data-uid="${u.id}" ${u.active?'':'disabled'} aria-label="Rolle for ${esc(u.name)}">${roleOpts(u.role)}</select></td>
+      <td class="c-status">${status}</td>
+      <td data-l="IP-adresse">${c?`<span class="conn-ip">${esc(c.ip||'ukjent')}</span>${u.conns.length>1?` <span class="rsub">+${u.conns.length-1}</span>`:''}`:'<span class="rsub">–</span>'}</td>
+      <td data-l="Enhet">${c?esc(c.device):'<span class="rsub">–</span>'}</td>
+      <td class="r num" data-l="Behandlet">${fmt(u.behandlet)}</td>
+      <td class="rsub" data-l="Sist innlogget">${u.online?'Nå':(u.last_login?timeStr(u.last_login):'Aldri innlogget')}</td>
+      <td class="r c-act"><div class="ibtns" style="justify-content:flex-end">
         <button class="ibtn" data-act="uLink" data-uid="${u.id}" ${u.active?'':'disabled'} data-tip="Innloggingslenke / QR-kode" aria-label="Innloggingslenke for ${esc(u.name)}">${ICN.qr}</button>
         <button class="ibtn" data-act="uPw" data-uid="${u.id}" data-tip="Sett nytt passord" aria-label="Nytt passord for ${esc(u.name)}">${ICN.key}</button>
         ${me?'':`<button class="ibtn ${u.active?'danger':''}" data-act="uActive" data-uid="${u.id}" data-tip="${u.active?'Deaktiver kontoen':'Aktiver kontoen'}" aria-label="${u.active?'Deaktiver':'Aktiver'} ${esc(u.name)}">${u.active?ICN.block:IC.check}</button>`}
@@ -1579,7 +1704,7 @@ const FS_MIN_ZOOM = 0.4, FS_MAX_ZOOM = 3;
 let fsRaf = 0;
 function fitFullscreen(){
   const root = document.documentElement;
-  const on = !!document.fullscreenElement;
+  const on = !!document.fullscreenElement || !!S.screen; // infoskjermer kan ikke scrolles – de tilpasses alltid
   root.classList.toggle('fs', on);
   if (!on){ root.style.zoom = ''; return; }
   const overflows = z=>{
@@ -1591,8 +1716,8 @@ function fitFullscreen(){
   else for (let i=0;i<9;i++){ const mid = (lo+hi)/2; if (overflows(mid)) hi = mid; else lo = mid; }
   root.style.zoom = String(Math.round(lo*1000)/1000);
 }
-function fitFullscreenSoon(){ if (fsRaf || !document.fullscreenElement) return; fsRaf = requestAnimationFrame(()=>{ fsRaf = 0; fitFullscreen(); }); }
-document.addEventListener('fullscreenchange', fitFullscreen);
+function fitFullscreenSoon(){ if (fsRaf || !(document.fullscreenElement || S.screen)) return; fsRaf = requestAnimationFrame(()=>{ fsRaf = 0; fitFullscreen(); }); }
+document.addEventListener('fullscreenchange', ()=>{ schedule(); fitFullscreen(); });
 addEventListener('resize', fitFullscreenSoon);
 new MutationObserver(fitFullscreenSoon).observe(document.getElementById('app')||document.body, {childList:true, subtree:true, characterData:true});
 fitFullscreen();

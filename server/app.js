@@ -59,11 +59,11 @@ export function createApp(db, opts = {}) {
   app.disable('x-powered-by');
   // Sikkerhetsheadere. CSP tillater kun egne skript (appen har ingen inline-skript eller eval) og Google Fonts.
   app.use((req, res, next) => {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     if (secureCookie) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
@@ -816,6 +816,9 @@ export function createApp(db, opts = {}) {
   app.use('/api', (req, res, next) => next(new HttpError(404, 'Ukjent API-kall.', 'not_found')));
   const QR_FILE = join(dirname(fileURLToPath(import.meta.resolve('qrcode-generator'))), 'qrcode.js');
   app.get('/vendor/qrcode.js', (req, res) => res.sendFile(QR_FILE, { maxAge: '7d' }));
+  // QR-leser (jsQR) til skanning av innloggings-QR på innloggingssiden. Lastes først når kameraet åpnes.
+  const JSQR_FILE = fileURLToPath(import.meta.resolve('jsqr'));
+  app.get('/vendor/jsQR.js', (req, res) => res.sendFile(JSQR_FILE, { maxAge: '7d' }));
   const XLSX_FILE = join(dirname(fileURLToPath(import.meta.resolve('xlsx/xlsx.mjs'))), 'dist', 'xlsx.full.min.js');
   app.get('/vendor/xlsx.full.min.js', (req, res) => res.sendFile(XLSX_FILE, { maxAge: '7d' }));
   // no-cache = nettleseren spør alltid serveren (ETag), så oppdateringer vises med en gang

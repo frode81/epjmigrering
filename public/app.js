@@ -1,0 +1,1067 @@
+"use strict";
+/* ================= constants & helpers ================= */
+const ROLE_LABEL = {admin:'Koordinator', medarbeider:'Medarbeider', leser:'Kun lesing'};
+const ROLE_HELP = {admin:'Kan importere, endre oppsett og administrere kontoer', medarbeider:'Kan migrere brukere', leser:'Ser status, f.eks. storskjerm'};
+const IC = {
+  mig:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M9 12l2 2 4-4"/></svg>',
+  dash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
+  adm:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
+  user:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  copy:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1"/></svg>',
+  search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  close:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  arrow:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  upload:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>',
+  download:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>',
+  flag:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>',
+  undo:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/></svg>',
+  full:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 15l6-6 6 6"/></svg>',
+  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  hist:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></svg>',
+  logo:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h10M10 6l6 6-6 6"/><path d="M20 4v16"/></svg>'
+};
+const $ = (s, el=document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => new Intl.NumberFormat('nb-NO').format(n);
+const pct = (a,b) => b ? Math.round(a/b*1000)/10 : 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ls = {
+  get(k,d=null){try{const v=localStorage.getItem('epjmig:'+k);return v==null?d:JSON.parse(v);}catch{return d;}},
+  set(k,v){try{localStorage.setItem('epjmig:'+k,JSON.stringify(v));}catch{}}
+};
+function timeStr(ms){ if(!ms) return ''; const d=new Date(ms); const today=new Date(); const same=d.toDateString()===today.toDateString();
+  return same ? d.toLocaleTimeString('nb-NO',{hour:'2-digit',minute:'2-digit'}) : d.toLocaleDateString('nb-NO',{day:'numeric',month:'short'})+' '+d.toLocaleTimeString('nb-NO',{hour:'2-digit',minute:'2-digit'}); }
+function startOfDay(ms=Date.now()){const d=new Date(ms);d.setHours(0,0,0,0);return d.getTime();}
+function initials(n){return (n||'?').split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'?';}
+function genPassword(){ const a='abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const b=new Uint32Array(12); crypto.getRandomValues(b); return [...b].map(x=>a[x%a.length]).join(''); }
+
+/* ================= state ================= */
+const S = {
+  me:null, authChecked:false, setupNeeded:false, authErr:'', authBusy:false,
+  canEdit:false, readOnly:false,
+  config:null, configLoaded:false, avdelinger:{}, data:new Map(), ver:0,
+  names:{}, skew:0,
+  cur: ls.get('cur'), edit:null, busy:false,
+  view:null, avdFilter: String(ls.get('avdFilter','*')), sheet:null, noteOpen:false, celebrate:null, search:'',
+  sortAvd: ls.get('sortAvd','navn'),
+  stale:false, lastSnap:0, es:null,
+  imp:null, lastDone:null,
+  adminUsers:null, titleDraft:null, kontoMsg:null
+};
+const now = () => Date.now() + S.skew;
+
+/* ================= API ================= */
+async function api(method, url, body){
+  const opt = {method, credentials:'same-origin', headers:{}};
+  if (method!=='GET'){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body ?? {}); }
+  let r;
+  try { r = await fetch(url, opt); }
+  catch { const e = new Error('Får ikke kontakt med serveren.'); e.code='network'; throw e; }
+  let data = null; try { data = await r.json(); } catch {}
+  if (!r.ok){
+    const e = new Error(data?.error || r.statusText); e.status = r.status; e.code = data?.code;
+    if (r.status===401 && S.me && !url.startsWith('/api/login')) sessionEnded();
+    throw e;
+  }
+  return data;
+}
+function handleWriteErr(e){
+  if (e && e.status===401) return;            // sessionEnded() har allerede tatt seg av det
+  if (e && e.status===403){ toast(e.message || 'Du har ikke tilgang til dette.'); return; }
+  if (e && (e.status===409 || e.status===400 || e.status===404)){ toast(e.message); return; }
+  toast(e && e.code==='network' ? 'Får ikke kontakt med serveren. Prøv igjen.' : 'Kunne ikke lagre. Prøv igjen.');
+  console.warn(e);
+}
+
+/* ================= derived data ================= */
+let _rowsCache = {ver:-1, rows:[]};
+function rows(){
+  if (_rowsCache.ver === S.ver) return _rowsCache.rows;
+  const out = [];
+  for (const d of S.data.values()) out.push({...d, _avd:String(d.avd), _id:d.id});
+  _rowsCache = {ver:S.ver, rows:out};
+  return out;
+}
+function st(r, t=now()){
+  if (r.status==='ferdig') return 'ferdig';
+  if (r.status==='avvik') return 'avvik';
+  if (r.claimBy && r.claimUntil > t) return 'pagar';
+  return 'ny';
+}
+const ST_LABEL = {ferdig:'Ferdig', avvik:'Avvik', pagar:'Pågår', ny:'Gjenstår'};
+const ST_ICON = {ferdig:'✓', avvik:'!', pagar:'●', ny:'○'};
+function badge(s){return `<span class="badge ${s}">${ST_ICON[s]} ${ST_LABEL[s]}</span>`;}
+function avdName(k){return S.avdelinger?.[k]?.navn || String(k);}
+function avdKeys(){
+  const a = S.avdelinger || {};
+  return Object.keys(a).sort((x,y)=>(a[x].navn||x).localeCompare(a[y].navn||y,'nb'));
+}
+function checklist(){return S.config?.sjekkliste || [];}
+function counts(list, t=now()){
+  const c={total:0,ferdig:0,avvik:0,pagar:0,ny:0};
+  for (const r of list){c.total++;c[st(r,t)]++;}
+  return c;
+}
+function name(id){
+  if (!id) return '';
+  return S.names[id] || (S.me && id===S.me.id ? S.me.name : 'Ukjent');
+}
+
+/* ================= data sync ================= */
+function applyRows(list){
+  for (const r of list){ if (r.deleted) S.data.delete(r.id); else S.data.set(r.id, r); }
+  S.ver++; schedule();
+}
+function setUsers(list){ S.names = {}; for (const u of list||[]) S.names[u.id] = u.name; }
+async function loadState(){
+  const t0 = Date.now();
+  const s = await api('GET','/api/state');
+  S.skew = s.serverNow - Math.round((t0+Date.now())/2);
+  S.me = s.me; setRole();
+  S.config = s.config;
+  if (S._ckDraft) S.config = {...S.config, sjekkliste:S._ckDraft};
+  S.avdelinger = s.avdelinger || {};
+  setUsers(s.users);
+  S.data = new Map(s.brukere.map(r=>[r.id, r])); S.ver++;
+  S.configLoaded = true; S.lastSnap = Date.now();
+  schedule();
+}
+function setRole(){ S.canEdit = S.me?.role==='admin'; S.readOnly = S.me?.role==='leser'; }
+
+function setLive(state, text){ const el=$('#live'); el.className='live '+state; el.querySelector('span').textContent=text; }
+let reconnectT = null, reloadT = null;
+function connect(){
+  clearTimeout(reconnectT);
+  if (S.es) { try{S.es.close();}catch{} }
+  const es = new EventSource('/api/events');
+  S.es = es;
+  let hadError = false;
+  es.onopen = ()=>{ S.stale=false; setLive('on','Live'); if (hadError){ hadError=false; loadState().catch(()=>{}); } };
+  es.onmessage = ev=>{
+    let m; try{ m = JSON.parse(ev.data); }catch{ return; }
+    S.lastSnap = Date.now(); S.stale = false; setLive('on','Live');
+    if (m.t==='hello'){ S.skew = m.serverNow - Date.now(); }
+    else if (m.t==='rows') applyRows(m.rows);
+    else if (m.t==='config'){ S.config = S._ckDraft ? {...m.config, sjekkliste:S._ckDraft} : m.config; schedule(); }
+    else if (m.t==='users'){ setUsers(m.users); if (S.canEdit && S.view==='admin') loadUsers(); schedule(); }
+    else if (m.t==='reload'){ clearTimeout(reloadT); reloadT = setTimeout(()=>loadState().catch(()=>{}), 150); }
+    else if (m.t==='me'){ api('GET','/api/me').then(r=>{ if (r.user){ S.me=r.user; setRole(); route(); } }).catch(()=>{}); }
+    else if (m.t==='logout'){ sessionEnded('Du er logget ut.'); }
+  };
+  es.onerror = ()=>{
+    hadError = true; S.stale = true;
+    setLive('warn','Tilkobling brutt'); schedule();
+    if (es.readyState===EventSource.CLOSED){
+      // kan skyldes utløpt innlogging – sjekk før vi prøver igjen
+      api('GET','/api/me').then(r=>{ if (!r.user) sessionEnded(); else reconnectT=setTimeout(connect, 3000); })
+        .catch(()=>{ reconnectT=setTimeout(connect, 5000); });
+    }
+  };
+}
+function sessionEnded(msg){
+  if (!S.me) return;
+  if (S.es){ try{S.es.close();}catch{} S.es=null; }
+  S.me=null; S.configLoaded=false; S.data=new Map(); S.ver++; S.edit=null; S.celebrate=null; S.sheet=null; S.adminUsers=null;
+  setRole(); setLive('','Ikke innlogget');
+  toast(msg || 'Innloggingen er utløpt. Logg inn på nytt.');
+  render();
+}
+
+/* ================= db writes (samler raske endringer) ================= */
+const Q = {};
+function deepMerge(a,b){ const o={...a}; for (const [k,v] of Object.entries(b)){ o[k] = (v && typeof v==='object' && !Array.isArray(v) && a[k] && typeof a[k]==='object') ? deepMerge(a[k],v) : v; } return o; }
+function patchDoc(id, obj, delay=350){
+  const q = Q[id] || (Q[id] = {pending:null, chain:Promise.resolve(), t:null});
+  q.pending = q.pending ? deepMerge(q.pending,obj) : obj;
+  clearTimeout(q.t);
+  q.t = setTimeout(()=>flushDoc(id), delay);
+}
+function flushDoc(id){
+  const q = Q[id]; if (!q) return Promise.resolve();
+  clearTimeout(q.t);
+  const data = q.pending; q.pending = null;
+  if (data) q.chain = q.chain.then(()=>api('PATCH', `/api/brukere/${id}`, data)).then(r=>{ if (r?.bruker) applyRows([r.bruker]); }).catch(handleWriteErr);
+  return q.chain;
+}
+/** Utfør en handling på en bruker (venter først på ventende lagringer). Returnerer raden eller null. */
+async function op(id, action, body){
+  await flushDoc(id);
+  try {
+    const r = await api('POST', `/api/brukere/${id}/${action}`, body||{});
+    if (r?.bruker) applyRows([r.bruker]);
+    return r?.bruker || true;
+  } catch(e){ handleWriteErr(e); return null; }
+}
+
+/* ================= migrate actions ================= */
+function getCur(){ return S.cur==null ? null : (S.data.get(S.cur) || null); }
+function openRow(id){
+  const d = S.data.get(id);
+  S.cur = id; ls.set('cur', S.cur);
+  S.edit = {sjekk:{...(d?.sjekk||{})}, notat:d?.notat||''};
+  S.sheet=null; S.search=''; S.noteOpen=!!(d && d.notat);
+  render(); window.scrollTo({top:0,behavior:'smooth'});
+}
+function closeCur(){ S.cur=null; S.edit=null; S.noteOpen=false; ls.set('cur',null); }
+async function claim(id, {force=false}={}){ return !!(await op(id, 'claim', {force})); }
+async function nextBruker(){
+  if (S.busy || !S.me) return;
+  if (S.readOnly){ toast('Du har bare lesetilgang.'); return; }
+  S.busy = true; render();
+  try{
+    const r = await api('POST','/api/next',{avd:S.avdFilter, exclude:S.cur});
+    if (r.bruker){ applyRows([r.bruker]); openRow(r.bruker.id); }
+    else { closeCur(); toast(r.busy ? 'Alle ledige er tatt akkurat nå – prøv igjen.' : 'Ingen flere brukere å migrere her 🎉'); }
+  } catch(e){ handleWriteErr(e); }
+  finally { S.busy=false; render(); }
+}
+function toggleCheck(kid){
+  const d = getCur(); if (!d || !S.edit) return;
+  if (S.readOnly){ toast('Du har bare lesetilgang.'); return; }
+  const v = !S.edit.sjekk[kid]; S.edit.sjekk[kid] = v;
+  haptic(v?10:5);
+  patchDoc(S.cur, {sjekk:{[kid]:v}});
+  render();
+}
+function noteInput(v){
+  if (S.cur==null || !S.edit) return; S.edit.notat = v;
+  if (!S.readOnly) patchDoc(S.cur, {notat:v}, 900);
+}
+async function finish(status){
+  const d = getCur(); if (!d || S.cur==null) return;
+  const items = checklist(); const done = items.filter(i=>S.edit.sjekk[i.id]).length;
+  if (status==='avvik' && !S.edit.notat.trim()){
+    S.noteOpen = true; render(); haptic(30);
+    setTimeout(()=>{ const ta = $('#noteTa'); if (ta){ ta.placeholder='Skriv kort hva som må følges opp…'; ta.focus(); ta.scrollIntoView({block:'center',behavior:'smooth'}); } }, 60);
+    toast('Skriv et notat om hva avviket gjelder.'); return;
+  }
+  if (status==='ferdig' && done < items.length){
+    const ok = await modal({title:'Ikke alle punkter er huket av', text:`${done} av ${items.length} punkter er sjekket. Vil du markere brukeren som ferdig likevel?`, ok:'Marker ferdig', cancel:'Tilbake'});
+    if (!ok) return;
+  }
+  const id = S.cur;
+  const res = await op(id, 'finish', {status, sjekk:{...S.edit.sjekk}, notat:S.edit.notat});
+  if (!res) return;
+  S.lastDone = id;
+  const cel = buildCelebration(status, d, id);
+  closeCur();
+  startCelebration(cel);
+  if (cel.left > 0) nextBruker();   // neste reserveres i bakgrunnen mens bekreftelsen vises
+}
+async function undoLast(){
+  const l = S.lastDone; if (l==null) return; S.lastDone=null;
+  if (S.celebrate){ clearTimeout(celebrateT); S.celebrate=null; }
+  while (S.busy) await sleep(80);
+  // serveren slipper automatisk eventuell ny reservasjon når vi tar tilbake den forrige
+  if (await claim(l, {force:true})){ openRow(l); toast('Angret'); }
+  else render();
+}
+async function release(){
+  if (S.cur==null) return; const id = S.cur;
+  if (await op(id, 'release')){ closeCur(); toast('Lagt tilbake i køen'); render(); }
+}
+async function openFromSearch(id){
+  const d = S.data.get(id); if (!d) return;
+  const s = st(d);
+  if (s==='ny'){
+    if (await claim(id)) openRow(id);
+  } else if (s==='pagar' && d.claimBy!==S.me.id){
+    const ok = await modal({title:'Noen jobber med denne', text:`${name(d.claimBy)} har reservert ${d.epjId} (til ${timeStr(d.claimUntil)}). Vil du overta?`, ok:'Overta', cancel:'Avbryt'});
+    if (ok && await claim(id,{force:true})) openRow(id);
+  } else if (s==='pagar'){ openRow(id); }
+  else {
+    const ok = await modal({title:`${d.epjId} er ${ST_LABEL[s].toLowerCase()}`, text:`Behandlet av ${name(d.doneBy)} ${timeStr(d.doneAt)}.${d.notat?'\n\nNotat: '+d.notat:''}\n\nVil du åpne den på nytt?`, ok:'Gjenåpne', cancel:'Lukk'});
+    if (ok && await claim(id,{force:true})) openRow(id);
+  }
+}
+async function reopen(id){ if (await op(id, 'reopen')) toast('Lagt tilbake i køen'); }
+async function copyId(txt){
+  try{ await navigator.clipboard.writeText(txt); toast('Kopiert: '+txt); }
+  catch{ const el=$('#idVal'); if(el){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);} toast('Marker og kopier ID-en manuelt'); }
+}
+const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', avvik:'Registrerte avvik', 'lagt tilbake':'La tilbake i køen'};
+async function showHistory(id){
+  const d = S.data.get(id); if (!d) return;
+  try{
+    const r = await api('GET', `/api/brukere/${id}/logg`);
+    const lines = r.logg.map(l=>`${timeStr(l.at)} · ${name(l.userId)} · ${LOG_LABEL[l.handling]||l.handling}${l.detaljer?.notat?': «'+l.detaljer.notat+'»':''}`);
+    await modal({title:`Historikk for ${d.epjId}`, text: lines.length ? lines.join('\n') : 'Ingen hendelser registrert ennå.', ok:'Lukk', cancel:null});
+  }catch(e){ handleWriteErr(e); }
+}
+
+/* ================= UI: toast / modal / tooltip ================= */
+let toastT;
+function toast(msg, btn, fn, ms=3200){
+  const t=$('#toast'); $('#toastMsg').textContent=msg;
+  const b=$('#toastBtn');
+  if (btn){ b.textContent=btn; b.classList.remove('hidden'); b.onclick=()=>{t.classList.remove('on'); fn();}; } else b.classList.add('hidden');
+  t.classList.add('on'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('on'), ms);
+}
+function modal({title,text,ok='OK',cancel='Avbryt',danger=false,input=null,value=''}){
+  return new Promise(res=>{
+    const root=$('#modalRoot');
+    root.innerHTML = `<div class="modal-bg"><div class="modal fade" role="dialog" aria-modal="true">
+      <h3>${esc(title)}</h3><p style="white-space:pre-line">${esc(text)}</p>
+      ${input?`<input class="input" id="mIn" placeholder="${esc(input)}" value="${esc(value)}" autocomplete="off">`:''}
+      <div class="acts">${cancel?`<button class="btn ghost" id="mNo">${esc(cancel)}</button>`:''}<button class="btn ${danger?'danger':'primary'}" id="mOk">${esc(ok)}</button></div></div></div>`;
+    const close=v=>{root.innerHTML='';res(v);};
+    $('#mOk').onclick=()=>{ if(input){ close($('#mIn').value); } else close(true); };
+    const no=$('#mNo'); if(no) no.onclick=()=>close(input?null:false);
+    $('.modal-bg').onclick=e=>{ if(e.target.classList.contains('modal-bg')) close(input?null:false); };
+    if (input){ setTimeout(()=>$('#mIn').focus(),50); $('#mIn').onkeydown=e=>{ if(e.key==='Enter') $('#mOk').click(); }; }
+  });
+}
+const tip=$('#tip');
+document.addEventListener('pointermove', e=>{
+  const t = e.target.closest && e.target.closest('[data-tip]');
+  if (!t){ tip.classList.remove('on'); return; }
+  tip.textContent = t.getAttribute('data-tip'); tip.classList.add('on');
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.clientX+14, y = e.clientY+14;
+  if (x+w > innerWidth-8) x = e.clientX-w-14;
+  if (y+h > innerHeight-8) y = e.clientY-h-14;
+  tip.style.left=x+'px'; tip.style.top=y+'px';
+});
+document.addEventListener('pointerleave', ()=>tip.classList.remove('on'));
+
+/* ================= routing & render ================= */
+function views(){
+  const v=[{k:'migrer',t:'Migrer',i:IC.mig},{k:'dashboard',t:'Oversikt',i:IC.dash}];
+  if (S.canEdit) v.push({k:'admin',t:'Admin',i:IC.adm});
+  v.push({k:'konto',t:'Konto',i:IC.user});
+  return v;
+}
+function route(){
+  const h = location.hash.replace('#','');
+  const ok = views().map(v=>v.k);
+  if (ok.includes(h)) S.view = h;
+  else S.view = innerWidth>=1000 ? 'dashboard' : 'migrer';
+  if (S.view==='admin' && S.canEdit) loadUsers();
+  S.sheet = null;
+  render(); window.scrollTo(0,0);
+}
+addEventListener('hashchange', route);
+let rq=false;
+function schedule(){ if (rq) return; rq=true; requestAnimationFrame(()=>{ rq=false; render(); }); }
+
+/* --- DOM-morph: oppdaterer bare det som faktisk er endret (ingen blinking/omtegning) --- */
+function morph(root, html){
+  const tpl = document.createElement('template'); tpl.innerHTML = html;
+  patchChildren(root, tpl.content);
+}
+function sameNode(x,y){
+  return x.nodeType===y.nodeType && x.nodeName===y.nodeName &&
+    (x.nodeType!==1 || (x.getAttribute('data-key')||'')===(y.getAttribute('data-key')||''));
+}
+function patchChildren(a,b){
+  // nøkkelbasert: elementer med data-key gjenbrukes uansett posisjon (animasjoner startes ikke på nytt)
+  const keyed = new Map();
+  for (const c of a.childNodes) if (c.nodeType===1 && c.hasAttribute('data-key')) keyed.set(c.getAttribute('data-key'), c);
+  const isKeyed = n => n && n.nodeType===1 && n.hasAttribute('data-key');
+  let cur = a.firstChild;
+  for (const y of [...b.childNodes]){
+    const k = y.nodeType===1 ? y.getAttribute('data-key') : null;
+    let x = null;
+    if (k){ x = keyed.get(k) || null; if (x){ keyed.delete(k); if (x.nodeName!==y.nodeName) x = null; } }
+    else if (cur && !isKeyed(cur) && sameNode(cur,y)) x = cur;
+    if (x){
+      if (x === cur) cur = cur.nextSibling; else a.insertBefore(x, cur);
+      patchNode(x, y);
+    } else a.insertBefore(y, cur);
+  }
+  while (cur){ const n = cur.nextSibling; cur.remove(); cur = n; }
+}
+function patchNode(x,y){
+  if (x.nodeType!==1){ if (x.nodeValue!==y.nodeValue) x.nodeValue=y.nodeValue; return; }
+  for (const at of [...x.attributes]) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name);
+  for (const at of [...y.attributes]) if (x.getAttribute(at.name)!==at.value) x.setAttribute(at.name, at.value);
+  const focused = x===document.activeElement;
+  // data-keep: skjemafelt som brukeren fyller ut – verdien eies av nettleseren, ikke av render()
+  if (x.tagName==='INPUT'){ if (!focused && x.type!=='file' && !x.hasAttribute('data-keep')){ const v=y.getAttribute('value')||''; if (x.value!==v) x.value=v; } return; }
+  if (x.tagName==='TEXTAREA'){ if (!focused && x.value!==y.textContent) x.value=y.textContent; return; }
+  if (x.tagName==='SELECT'){ patchChildren(x,y); if (x.hasAttribute('data-keep')) return; const i=[...y.options].findIndex(o=>o.hasAttribute('selected')); if (i>=0 && !focused && x.selectedIndex!==i) x.selectedIndex=i; return; }
+  patchChildren(x,y);
+}
+
+function render(){
+  const loggedIn = !!S.me;
+  const vs = loggedIn ? views() : [];
+  const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}">${v.i}<span>${v.t}</span></a>`).join('');
+  morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
+  $('#bnav').classList.toggle('hidden', !loggedIn);
+  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>` : '');
+  const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
+  document.title = (t ? t+' · ' : '') + 'EPJ-migrering';
+  const app = $('#app');
+  app.className = loggedIn && S.view==='migrer' ? 'app-mig' : '';
+  let html;
+  if (!S.authChecked) html = loadingView();
+  else if (!loggedIn) html = authView();
+  else if (!S.configLoaded) html = loadingView();
+  else if (S.view==='dashboard') html = dashView();
+  else if (S.view==='admin') html = adminView();
+  else if (S.view==='konto') html = kontoView();
+  else html = migView();
+  morph(app, html);
+  // ark og bekreftelse ligger i eget lag – flyttes aldri, så animasjoner spilles bare én gang
+  morph($('#overlay'), (loggedIn && S.view==='migrer' && S.configLoaded) ? sheetView(rows(), now()) + celebrateView() : '');
+  document.body.classList.toggle('locked', !!S.sheet);
+}
+function loadingView(){
+  if (S.stale) return `<div class="empty" data-key="v-load" style="padding:80px 0">Får ikke kontakt med serveren ennå. Sjekk nettverket – siden prøver videre av seg selv.</div>`;
+  return `<div class="mig" data-key="v-load" style="padding-top:20px"><div class="skel" style="height:48px;margin-bottom:16px"></div><div class="skel" style="height:300px;margin-bottom:12px"></div><div class="skel" style="height:80px"></div></div>`;
+}
+
+/* ---------- INNLOGGING / FØRSTE OPPSETT ---------- */
+function authView(){
+  const err = S.authErr ? `<div class="err" role="alert">${esc(S.authErr)}</div>` : '';
+  if (S.setupNeeded) return `<div class="auth fade" data-key="v-setup"><div class="card">
+    <div class="logo">${IC.logo}</div>
+    <h1>Velkommen 👋</h1>
+    <p class="sub">Første gang verktøyet startes: opprett kontoen til koordinatoren. Du kan legge til medarbeidere etterpå under <b>Admin</b>.</p>
+    <form data-form="setup" autocomplete="on">${err}
+      <div class="field"><label for="sName">Fullt navn</label><input class="input" id="sName" name="name" data-keep required autocomplete="name"></div>
+      <div class="field"><label for="sUser">Brukernavn</label><input class="input" id="sUser" name="username" data-keep required autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label for="sPw">Passord <span class="muted" style="font-weight:400">(minst 8 tegn)</span></label><input class="input" id="sPw" name="password" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
+      <div class="field"><label for="sPw2">Gjenta passord</label><input class="input" id="sPw2" name="password2" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
+      <button class="btn primary" type="submit" ${S.authBusy?'disabled':''}>${S.authBusy?'Oppretter…':'Opprett koordinator og logg inn'}</button>
+    </form></div></div>`;
+  return `<div class="auth fade" data-key="v-login"><div class="card">
+    <div class="logo">${IC.logo}</div>
+    <h1>Logg inn</h1>
+    <p class="sub">EPJ-migrering · gammel → ny EPJ</p>
+    <form data-form="login" autocomplete="on">${err}
+      <div class="field"><label for="lUser">Brukernavn</label><input class="input" id="lUser" name="username" data-keep required autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label for="lPw">Passord</label><input class="input" id="lPw" name="password" type="password" data-keep required autocomplete="current-password"></div>
+      <button class="btn primary" type="submit" ${S.authBusy?'disabled':''}>${S.authBusy?'Logger inn…':'Logg inn'}</button>
+    </form>
+    <p class="note-sm" style="margin-top:14px">Har du ikke konto? Be koordinatoren om å opprette en til deg.</p></div></div>`;
+}
+async function afterLogin(user){
+  S.me = user; setRole(); S.authErr=''; S.setupNeeded=false;
+  // husk åpen bruker bare for samme konto på denne enheten
+  if (ls.get('curUser')!==user.id){ S.cur=null; ls.set('cur',null); }
+  ls.set('curUser', user.id);
+  route();
+  try { await loadState(); } catch(e){ handleWriteErr(e); }
+  connect();
+}
+async function submitAuth(kind, form){
+  const f = Object.fromEntries(new FormData(form));
+  if (kind==='setup' && f.password!==f.password2){ S.authErr='Passordene er ikke like.'; render(); return; }
+  S.authBusy = true; S.authErr=''; render();
+  try{
+    const r = await api('POST', kind==='setup'?'/api/setup':'/api/login', f);
+    S.authBusy=false;
+    await afterLogin(r.user);
+  }catch(e){ S.authBusy=false; S.authErr = e.message || 'Noe gikk galt.'; render(); const pw=form.querySelector('[type=password]'); if(pw){ pw.value=''; pw.focus(); } }
+}
+
+/* ---------- KONTO ---------- */
+function kontoView(){
+  const me = S.me;
+  const mineTotal = rows().filter(r=>r.doneBy===me.id && (r.status==='ferdig'||r.status==='avvik')).length;
+  const m = S.kontoMsg;
+  return `<div class="adm fade" data-key="v-konto" style="max-width:560px">
+    <div class="card pad">
+      <div style="display:flex;align-items:center;gap:14px"><div class="avatar" style="width:52px;height:52px;font-size:18px">${esc(initials(me.name))}</div>
+        <div class="grow"><div style="font-weight:700;font-size:18px">${esc(me.name)}</div><div class="sub">${esc(me.username)} · ${esc(ROLE_LABEL[me.role]||me.role)}</div></div></div>
+      <p class="note-sm" style="margin:14px 0 0">${esc(ROLE_HELP[me.role]||'')}. Du har behandlet <b>${fmt(mineTotal)}</b> brukere.</p>
+      <button class="btn ghost" data-act="logout" style="margin-top:14px;width:100%">Logg ut</button>
+    </div>
+    <div class="card pad">
+      <h2>Bytt passord</h2>
+      <form data-form="password">${m?`<div class="${m.ok?'infobox':'err'}" style="margin:0 0 12px">${esc(m.text)}</div>`:''}
+        <input type="text" name="username" value="${esc(me.username)}" autocomplete="username" class="hidden" data-keep>
+        <div class="field"><label for="pCur">Nåværende passord</label><input class="input" id="pCur" name="current" type="password" data-keep required autocomplete="current-password"></div>
+        <div class="field"><label for="pNew">Nytt passord <span class="muted" style="font-weight:400">(minst 8 tegn)</span></label><input class="input" id="pNew" name="password" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
+        <div class="field"><label for="pNew2">Gjenta nytt passord</label><input class="input" id="pNew2" name="password2" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
+        <button class="btn primary" type="submit" style="width:100%">Lagre nytt passord</button>
+      </form>
+      <p class="note-sm">Andre enheter der du er innlogget, blir logget ut.</p>
+    </div>
+  </div>`;
+}
+async function submitPassword(form){
+  const f = Object.fromEntries(new FormData(form));
+  if (f.password!==f.password2){ S.kontoMsg={ok:false,text:'De nye passordene er ikke like.'}; render(); return; }
+  try{ await api('POST','/api/me/password',{current:f.current, password:f.password}); form.reset(); S.kontoMsg={ok:true,text:'✓ Passordet er endret.'}; }
+  catch(e){ S.kontoMsg={ok:false,text:e.message}; }
+  render();
+}
+async function logout(){
+  try{ await api('POST','/api/logout'); }catch{}
+  if (S.es){ try{S.es.close();}catch{} S.es=null; }
+  S.me=null; setRole(); S.configLoaded=false; S.data=new Map(); S.ver++; closeCur(); S.adminUsers=null; S.kontoMsg=null;
+  setLive('','Ikke innlogget'); location.hash=''; render();
+}
+
+/* ---------- bekreftelse + oppmuntring etter «Ferdig» ---------- */
+const CELEBRATE_MS = 2400;
+function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
+function buildCelebration(status, d, id){
+  const all = rows(), t = now();
+  const scopeKey = S.avdFilter;
+  const scope = scopeKey==='*' ? all : all.filter(r=>r._avd===scopeKey);
+  const isThis = r => r._id===id;
+  const total = scope.length;
+  const left = scope.filter(r=>!isThis(r) && r.status!=='ferdig' && r.status!=='avvik').length;
+  const doneNow = total - left, doneBefore = doneNow - 1;
+  const sod = startOfDay();
+  const mine = all.filter(r=>!isThis(r) && r.doneBy===S.me.id && r.doneAt>=sod && (r.status==='ferdig'||r.status==='avvik')).length + 1;
+  const where = scopeKey==='*' ? 'totalt' : 'i ' + avdName(scopeKey);
+  const p0 = total ? doneBefore/total*100 : 0, p1 = total ? doneNow/total*100 : 0;
+  const crossed = [25,50,75,90].find(m => p0 < m && p1 >= m);
+  let title, msg, big=false;
+  if (status==='avvik'){
+    title = 'Avvik registrert';
+    msg = pick(['Takk for at du flagget det – det blir fulgt opp.', 'Godt fanget! Avviket er sendt til oppfølging.', 'Notert. Bra at det ble oppdaget nå og ikke senere.']);
+  } else if (left===0){
+    title = scopeKey==='*' ? 'Alt er migrert! 🎉' : 'Avdelingen er ferdig! 🎉'; big = true;
+    msg = scopeKey==='*' ? 'Siste bruker er på plass. Fantastisk innsats av hele teamet!' : `Alle brukerne ${where} er migrert. Velg en ny avdeling for å fortsette.`;
+  } else if (crossed){
+    title = `${crossed} % passert! 🎯`; big = true;
+    msg = `Bare ${fmt(left)} igjen ${where}. ${crossed>=75?'Innspurten er i gang!':'Dere er godt i gang!'}`;
+  } else if (mine % 10 === 0){
+    title = `${mine} i dag – sterkt! 💪`; big = true;
+    msg = `Bare ${fmt(left)} igjen ${where}.`;
+  } else if (left <= 10){
+    title = 'Ferdig!';
+    msg = left===1 ? `Bare én igjen ${where} – den siste!` : `Bare ${fmt(left)} igjen ${where} – innspurt!`;
+  } else {
+    title = pick(['Ferdig!','Bra jobba!','Sånn, ja!','Den sitter!','Flott!']);
+    msg = pick([
+      `Bare ${fmt(left)} igjen ${where}.`,
+      `${fmt(left)} igjen ${where} – du er i flytsonen.`,
+      `Én til på plass. ${fmt(left)} igjen ${where}.`,
+      `${Math.floor(p1)} % er behandlet ${where}. ${fmt(left)} igjen.`
+    ]);
+  }
+  return {key:'c'+t, status, epjId:d.epjId, title, msg, big, left, mine, pct:p1, until:t+CELEBRATE_MS};
+}
+let celebrateT = null;
+function startCelebration(c){
+  S.celebrate = c; clearTimeout(celebrateT);
+  haptic(c.status==='ferdig' ? [12,60,18] : 25);
+  celebrateT = setTimeout(endCelebration, CELEBRATE_MS);
+  render();
+}
+function endCelebration(){ clearTimeout(celebrateT); if (!S.celebrate) return; S.celebrate = null; render(); window.scrollTo({top:0}); }
+function celebrateView(){
+  const c = S.celebrate; if (!c) return '';
+  const ok = c.status==='ferdig';
+  const conf = ok ? Array.from({length:c.big?22:12}, (_,i)=>{ const a = (i/(c.big?22:12))*Math.PI*2 + Math.random()*.4; const r = 70 + Math.random()*(c.big?70:40); const col = ['var(--good)','var(--accent)','var(--warn)','#8fd18f'][i%4];
+    return `<i style="--x:${Math.cos(a)*r}px;--y:${Math.sin(a)*r}px;background:${col};animation-delay:${.12+Math.random()*.1}s"></i>`; }).join('') : '';
+  return `<div class="cele ${ok?'ok':'av'}" data-act="celeNext" data-key="${c.key}" role="status" aria-live="polite">
+    <div class="cele-in">
+      <div class="cele-badge"><div class="conf">${conf}</div>
+        ${ok ? `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg>` : `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M26 15v14M26 36.5v.5"/></svg>`}</div>
+      <div class="cele-id">${esc(c.epjId)}</div>
+      <h2 class="cele-t">${esc(c.title)}</h2>
+      <p class="cele-m">${esc(c.msg)}</p>
+      <div class="cele-stats"><span><b class="num">${fmt(c.mine)}</b> av deg i dag</span><span><b class="num">${fmt(c.left)}</b> igjen</span></div>
+      <div class="cele-acts">
+        <button class="btn ghost" data-act="celeUndo">${IC.undo} Angre</button>
+        <button class="btn ${ok?'good':'primary'}" data-act="celeNext">${c.left?'Neste nå':'Fortsett'} ${IC.arrow}</button>
+      </div>
+      <div class="cele-timer"><span style="animation-duration:${CELEBRATE_MS}ms"></span></div>
+    </div></div>`;
+}
+
+/* ---------- MIGRER (app) ---------- */
+const IC2 = {
+  chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
+  dots:'<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  tick:'<svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  pen:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>'
+};
+function ring(c){
+  const R=80, C=2*Math.PI*R, f=c.total?c.ferdig/c.total:0, a=c.total?c.avvik/c.total:0;
+  return `<div class="ring"><svg viewBox="0 0 188 188">
+    <circle cx="94" cy="94" r="${R}" stroke="var(--surface-2)"/>
+    <circle cx="94" cy="94" r="${R}" stroke="var(--warn)" stroke-dasharray="${(f+a)*C} ${C}" opacity="${a?1:0}"/>
+    <circle cx="94" cy="94" r="${R}" stroke="var(--good)" stroke-dasharray="${f*C} ${C}" opacity="${f?1:0}"/>
+  </svg><div class="c"><b class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</b><span>behandlet</span></div></div>`;
+}
+function migView(){
+  const all = rows();
+  if (!all.length) return `<div class="mig" data-key="v-migrer-empty"><div class="card home fade" style="margin-top:20px">
+    <div style="font-size:44px">📋</div>
+    <h2 style="font-size:19px;margin-top:8px">Ingen brukere er lastet opp ennå</h2>
+    <p class="sub">${S.canEdit ? 'Last opp Excel-filen med gamle EPJ-ID-er og avdeling under Admin.' : 'Når koordinator har lastet opp listen, dukker brukerne opp her automatisk.'}</p>
+    ${S.canEdit?'<a class="btn primary" href="#admin" style="margin-top:12px">Gå til import</a>':''}</div></div>`;
+  const t = now();
+  const keys = avdKeys();
+  if (S.avdFilter!=='*' && !keys.includes(S.avdFilter)) S.avdFilter='*';
+  const scope = S.avdFilter==='*' ? all : all.filter(r=>r._avd===S.avdFilter);
+  const c = counts(scope, t);
+  const sod = startOfDay();
+  const mineToday = all.filter(r=>r.doneBy===S.me.id && r.doneAt>=sod && (r.status==='ferdig'||r.status==='avvik')).length;
+  const mineTotal = all.filter(r=>r.doneBy===S.me.id && (r.status==='ferdig'||r.status==='avvik')).length;
+  const liveCls = S.stale ? 'warn' : (S.lastSnap ? 'on' : '');
+
+  const d = getCur();
+  if (S.cur!=null && !d) closeCur();
+
+  let body, dock;
+  if (d){
+    body = curView(d, t);
+    const s = st(d, t);
+    const mine = !S.readOnly && ((s==='pagar' && d.claimBy===S.me.id) || s==='ny');
+    dock = mine
+      ? `<button class="btn warn" data-act="avvik">${IC.flag}<span>Avvik</span></button>
+         <button class="btn good grow" data-act="done">${IC.check.replace('stroke-width="3.2"','stroke-width="2.6"')} Ferdig ${IC.arrow}</button>
+         <button class="btn ghost more" data-act="more" aria-label="Flere valg">${IC2.dots}</button>`
+      : `<button class="btn primary grow" data-act="next2" ${S.readOnly?'disabled':''}>Hent neste bruker ${IC.arrow}</button>`;
+  } else {
+    body = `<div class="card home" data-key="home">
+      ${ring(c)}
+      <div class="lead"><b class="num">${fmt(c.ny)}</b> gjenstår ${S.avdFilter==='*'?'totalt':'i '+esc(avdName(S.avdFilter))}</div>
+      <div class="tri"><span><i class="seg-ferdig"></i>${fmt(c.ferdig)} ferdig</span><span><i class="seg-avvik"></i>${fmt(c.avvik)} avvik</span><span><i class="seg-pagar"></i>${fmt(c.pagar)} pågår</span></div>
+      ${S.readOnly?'<p class="note-sm" style="margin-top:14px">Du har bare lesetilgang. Be koordinatoren endre rollen din til Medarbeider.</p>':''}
+    </div>
+    <div class="mystats"><div class="card"><b class="num">${fmt(mineToday)}</b><span>Behandlet av deg i dag</span></div><div class="card"><b class="num">${fmt(mineTotal)}</b><span>Behandlet av deg totalt</span></div></div>`;
+    dock = `<button class="btn primary grow" data-act="next" ${S.busy||!c.ny||S.readOnly?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':(c.ny?'Hent neste bruker '+IC.arrow:'Ingen flere her 🎉')}</button>`;
+  }
+  return `<div class="mig" data-key="v-migrer">
+    <div class="appbar">
+      <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
+      <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
+    </div>
+    <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
+    ${body}
+    <div class="spacer"></div>
+    <div class="dock"><div class="dock-in">${dock}</div></div>
+  </div>`;
+}
+function curView(d, t){
+  const items = checklist();
+  const e = S.edit || (S.edit = {sjekk:{...(d.sjekk||{})}, notat:d.notat||''});
+  const done = items.filter(i=>e.sjekk[i.id]).length;
+  const s = st(d, t);
+  let warn = '';
+  if (s==='pagar' && d.claimBy!==S.me.id) warn = `<div class="warnbox">${IC.flag.replace('<svg','<svg width="18" height="18" style="flex:none"')}<span>${esc(name(d.claimBy))} har overtatt denne brukeren.</span></div>`;
+  else if (s==='ferdig' || s==='avvik') warn = `<div class="infobox">${ST_ICON[s]} Markert som ${ST_LABEL[s].toLowerCase()} av ${esc(name(d.doneBy))} ${timeStr(d.doneAt)}.</div>`;
+  const minsLeft = Math.max(0, Math.round((d.claimUntil - t)/60000));
+  const timer = (s==='pagar' && d.claimBy===S.me.id) ? `<span class="timer ${minsLeft<5?'low':''}">${IC2.clock}${minsLeft} min</span>`
+    : s==='ny' ? `<span class="timer low">${IC2.clock}Utløpt</span>` : badge(s);
+  const showNote = S.noteOpen || e.notat;
+  return `<article class="card pcard enter" data-key="cur-${esc(S.cur)}">
+    <div class="pt">
+      <div class="pt-top"><span class="idlbl">Gammel EPJ-ID</span>${timer}</div>
+      <div class="idrow"><div class="idval num" id="idVal" data-act="copy">${esc(d.epjId)}</div>
+        <button class="iconbtn" data-act="copy" aria-label="Kopier ID">${IC.copy}</button></div>
+      <div class="meta"><span class="badge ny">${esc(avdName(d.avd))}</span></div>
+      <div class="cprog"><span>${done} av ${items.length}</span><div class="bar"><span style="width:${items.length?done/items.length*100:0}%"></span></div></div>
+    </div>
+    ${warn}
+    <ul class="checks">${items.map(i=>`<li><button class="check ${e.sjekk[i.id]?'on':''}" data-act="check" data-k="${esc(i.id)}"><span class="box">${IC.check}</span><span class="t">${esc(i.tekst)}</span></button></li>`).join('')}</ul>
+    <div class="note">${showNote
+      ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea>`
+      : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
+  </article>`;
+}
+function sheetView(all, t){
+  if (S.sheet==='avd'){
+    const opt = (k, nm, list) => { const c = counts(list, t); return `<button class="opt" data-act="pickAvd" data-avd="${esc(k)}"><div class="grow"><div class="nm">${esc(nm)}</div><div class="sm">${fmt(c.ny)} gjenstår · ${fmt(c.ferdig+c.avvik)} av ${fmt(c.total)} behandlet</div>${segBar(c)}</div>${S.avdFilter===k?IC2.tick:'<span style="width:22px"></span>'}</button>`; };
+    return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-avd"><div class="sheet" data-act="noop"><div class="grab"></div>
+      <div class="sheet-h"><h3>Velg avdeling</h3><button class="btn sm ghost" data-act="closeSheet">Lukk</button></div>
+      <div class="sheet-b">${opt('*','Alle avdelinger',all)}${avdKeys().map(k=>opt(k, avdName(k), all.filter(r=>r._avd===k))).join('')}</div></div></div>`;
+  }
+  if (S.sheet==='search'){
+    const q = S.search.trim().toLowerCase();
+    let res = [];
+    if (q) res = all.filter(r=>String(r.epjId).toLowerCase().includes(q)).sort((a,b)=>{const ax=String(a.epjId).toLowerCase()===q?0:1, bx=String(b.epjId).toLowerCase()===q?0:1; return ax-bx || String(a.epjId).localeCompare(String(b.epjId),'nb',{numeric:true});}).slice(0,50);
+    return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-search"><div class="sheet tall" data-act="noop"><div class="grab"></div>
+      <div class="sheet-h"><h3>Slå opp bruker</h3><button class="btn sm ghost" data-act="closeSheet">Ferdig</button></div>
+      <div class="searchbox">${IC.search}<input class="input" id="searchIn" data-in="search" inputmode="search" enterkeyhint="search" placeholder="Gammel EPJ-ID" value="${esc(S.search)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+      <div class="sheet-b">${!q?'<p class="note-sm" style="padding:8px 10px">Skriv hele eller deler av ID-en.</p>':res.length?res.map(r=>{const s=st(r,t);return `<button class="row" data-act="open" data-open="${esc(r._id)}"><div class="grow"><div class="rid">${esc(r.epjId)}</div><div class="rsub">${esc(avdName(r._avd))}${r.doneBy&&(s==='ferdig'||s==='avvik')?' · '+esc(name(r.doneBy)):''}${s==='pagar'?' · '+esc(name(r.claimBy)):''}</div></div>${badge(s)}</button>`}).join(''):'<p class="note-sm" style="padding:8px 10px">Ingen treff.</p>'}</div></div></div>`;
+  }
+  if (S.sheet==='more'){
+    return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-more"><div class="sheet" data-act="noop"><div class="grab"></div>
+      <div class="sheet-b">
+        <button class="opt" data-act="copy">${IC.copy.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Kopier EPJ-ID</div></div></button>
+        <button class="opt" data-act="noteOpen">${IC2.pen.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Skriv notat</div></div></button>
+        <button class="opt" data-act="extend">${IC2.clock.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Forleng reservasjonen</div><div class="sm">20 nye minutter</div></div></button>
+        <button class="opt" data-act="history">${IC.hist.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Vis historikk</div><div class="sm">Hvem har gjort hva med denne brukeren</div></div></button>
+        <button class="opt danger" data-act="release">${IC.undo.replace('<svg','<svg class="ic" style="color:var(--crit)"')}<div class="grow"><div class="nm">Legg tilbake i køen</div><div class="sm">Andre kan ta denne brukeren</div></div></button>
+      </div></div></div>`;
+  }
+  return '';
+}
+
+/* ---------- DASHBOARD ---------- */
+function segBar(c){
+  const parts = ['ferdig','avvik','pagar','ny'].filter(k=>c[k]>0);
+  if (!c.total) return `<div class="bar"></div>`;
+  return `<div class="bar">${parts.map(k=>`<span class="seg-${k}" style="width:${c[k]/c.total*100}%" data-tip="${ST_LABEL[k]}: ${fmt(c[k])} (${pct(c[k],c.total)} %)"></span>`).join('')}</div>`;
+}
+function dashView(){
+  const all = rows(), t = now();
+  const c = counts(all, t);
+  const behandlet = c.ferdig + c.avvik;
+  const sod = startOfDay(), hourAgo = t-3600e3;
+  const doneRows = all.filter(r=>(r.status==='ferdig'||r.status==='avvik') && r.doneAt);
+  const today = doneRows.filter(r=>r.doneAt>=sod).length;
+  const lastHour = doneRows.filter(r=>r.doneAt>=hourAgo).length;
+  // per dag siste 14 dager
+  const days = []; for (let i=13;i>=0;i--){ const d0 = startOfDay(t - i*86400e3); days.push({d0, n:0}); }
+  for (const r of doneRows){ const d0=startOfDay(r.doneAt); const x=days.find(d=>d.d0===d0); if(x) x.n++; }
+  const active = days.filter(d=>d.n>0 && d.d0<sod);
+  const avgDay = active.length ? active.reduce((a,b)=>a+b.n,0)/active.length : (today||0);
+  const remaining = c.ny + c.pagar;
+  const estDays = avgDay>0 ? Math.ceil(remaining/avgDay) : null;
+  const activeNow = new Set(all.filter(r=>st(r,t)==='pagar').map(r=>r.claimBy)).size;
+
+  // per avdeling
+  const per = avdKeys().map(k=>{ const list = all.filter(r=>r._avd===k); const cc = counts(list, t); return {k, navn:avdName(k), ...cc, p:pct(cc.ferdig+cc.avvik, cc.total)}; });
+  const sorters = {navn:(a,b)=>a.navn.localeCompare(b.navn,'nb'), p:(a,b)=>b.p-a.p || a.navn.localeCompare(b.navn,'nb'), ny:(a,b)=>b.ny-a.ny, avvik:(a,b)=>b.avvik-a.avvik};
+  per.sort(sorters[S.sortAvd]||sorters.navn);
+  // per person
+  const ppl = {};
+  for (const r of doneRows){ const p = ppl[r.doneBy] || (ppl[r.doneBy]={id:r.doneBy,total:0,today:0,avvik:0}); p.total++; if (r.doneAt>=sod) p.today++; if(r.status==='avvik') p.avvik++; }
+  const people = Object.values(ppl).sort((a,b)=>b.today-a.today || b.total-a.total);
+  const avvik = all.filter(r=>r.status==='avvik').sort((a,b)=>(b.doneAt||0)-(a.doneAt||0));
+
+  const kpi = (l,v,s,color) => `<div class="card kpi"><div class="l">${color?`<i style="background:${color}"></i>`:''}${l}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`;
+  const thS = (k,l,cls='') => `<th class="sort ${cls}" data-act="sort" data-sort="${k}">${l}${S.sortAvd===k?' ↓':''}</th>`;
+
+  return `<div class="fade" data-key="v-dashboard">
+  <div class="dash-head"><div><div class="idlbl">Statusoversikt</div><h1>${esc(S.config?.tittel || 'EPJ-migrering')}</h1></div>
+    <div style="display:flex;gap:8px;align-items:center"><span class="sub">Oppdatert ${new Date(S.lastSnap||t).toLocaleTimeString('nb-NO',{hour:'2-digit',minute:'2-digit'})}</span><button class="btn sm ghost" data-act="fs">${IC.full} Fullskjerm</button></div></div>
+  <div class="grid">
+    <div class="card pad span-12">
+      <div class="hero">
+        <div><div class="pct num">${Math.floor(pct(behandlet,c.total))}<small>%</small></div><div class="sub" style="margin-top:6px">behandlet av ${fmt(c.total)} brukere</div></div>
+        <div>${segBar(c)}
+          <div class="legend"><span><i class="seg-ferdig"></i>Ferdig ${fmt(c.ferdig)}</span><span><i class="seg-avvik"></i>Avvik ${fmt(c.avvik)}</span><span><i class="seg-pagar"></i>Pågår ${fmt(c.pagar)}</span><span><i class="seg-ny"></i>Gjenstår ${fmt(c.ny)}</span></div></div>
+      </div>
+    </div>
+    <div class="span-12 kpis">
+      ${kpi('Ferdig', fmt(c.ferdig), pct(c.ferdig,c.total)+' % av totalt', 'var(--good)')}
+      ${kpi('Avvik', fmt(c.avvik), 'til oppfølging', 'var(--warn)')}
+      ${kpi('Gjenstår', fmt(c.ny+c.pagar), fmt(c.pagar)+' under arbeid nå', 'var(--rest)')}
+      ${kpi('I dag', fmt(today), fmt(lastHour)+' siste time')}
+      ${kpi('Aktive nå', fmt(activeNow), activeNow===1?'medarbeider':'medarbeidere')}
+      ${kpi('Estimat', estDays==null?'–':(estDays===0?'Ferdig':'~'+fmt(estDays)+' d'), avgDay?`snitt ${fmt(Math.round(avgDay))} per arbeidsdag`:'for lite data ennå')}
+    </div>
+    <div class="card pad span-8">
+      <h2>Status per avdeling</h2>
+      ${per.length?`<div class="tbl-wrap"><table>
+        <thead><tr>${thS('navn','Avdeling')}<th class="avd-bar">Fremdrift</th>${thS('p','Behandlet','r')}<th class="r">Ferdig</th>${thS('avvik','Avvik','r')}<th class="r">Pågår</th>${thS('ny','Gjenstår','r')}</tr></thead>
+        <tbody>${per.map(a=>`<tr><td><b style="font-weight:600">${esc(a.navn)}</b></td><td class="avd-bar">${segBar(a)}</td><td class="r num"><b>${Math.floor(a.p)} %</b></td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.pagar)}</td><td class="r num">${fmt(a.ny)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Ingen avdelinger ennå.</div>'}
+    </div>
+    <div class="card pad span-4 people">
+      <h2>Medarbeidere</h2>
+      ${people.length?people.slice(0,12).map(p=>`<div class="row"><div class="avatar">${esc(initials(name(p.id)))}</div><div class="grow"><div style="font-weight:600">${esc(name(p.id))}</div><div class="rsub">${fmt(p.total)} totalt${p.avvik?` · ${fmt(p.avvik)} avvik`:''}</div></div><div style="text-align:right"><b class="num" style="font-size:18px">${fmt(p.today)}</b><div class="rsub">i dag</div></div></div>`).join(''):'<div class="empty">Ingen har fullført brukere ennå.</div>'}
+    </div>
+    <div class="card pad span-7"><h2>Behandlet per dag · siste 14 dager</h2>${dayChart(days)}</div>
+    <div class="card pad span-5"><h2>Avvik til oppfølging ${avvik.length?`<span class="badge avvik" style="margin-left:6px">${fmt(avvik.length)}</span>`:''}</h2>
+      ${avvik.length?`<div style="max-height:340px;overflow:auto">${avvik.slice(0,100).map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${timeStr(r.doneAt)}</div></div>${S.readOnly?'':`<button class="btn sm ghost" data-act="reopen" data-reopen="${esc(r._id)}">Gjenåpne</button>`}</div>`).join('')}</div>`:'<div class="empty">Ingen avvik registrert 👍</div>'}
+    </div>
+  </div></div>`;
+}
+function dayChart(days){
+  const W=640,H=200,pl=30,pr=8,pt=14,pb=26;
+  const max = Math.max(4, ...days.map(d=>d.n));
+  const step = Math.ceil(max/4/5)*5 || 1; const top = Math.ceil(max/step)*step;
+  const bw = (W-pl-pr)/days.length;
+  const y = v => pt + (H-pt-pb)*(1-v/top);
+  let g = '';
+  for (let v=0; v<=top; v+=step){ g += `<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${pl-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`; }
+  const bars = days.map((d,i)=>{
+    const x = pl + i*bw + bw*.18, w = bw*.64, h = (H-pt-pb)*(d.n/top);
+    const lbl = new Date(d.d0).toLocaleDateString('nb-NO',{weekday:'short',day:'numeric',month:'short'});
+    const r = Math.min(4, w/2, h);
+    const path = h>0 ? `<path d="M${x},${y(0)} V${y(d.n)+r} Q${x},${y(d.n)} ${x+r},${y(d.n)} H${x+w-r} Q${x+w},${y(d.n)} ${x+w},${y(d.n)+r} V${y(0)} Z" fill="var(--accent)"/>` : '';
+    const tl = (i%2===days.length%2 || days.length<=7) ? `<text x="${x+w/2}" y="${H-8}" text-anchor="middle">${new Date(d.d0).getDate()}.${new Date(d.d0).getMonth()+1}</text>` : '';
+    return `<g data-tip="${esc(lbl)}: ${d.n} behandlet">${path}<rect x="${pl+i*bw}" y="${pt}" width="${bw}" height="${H-pt-pb}" fill="transparent"/>${tl}</g>`;
+  }).join('');
+  return `<svg class="daychart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Behandlede brukere per dag">${g}<line x1="${pl}" x2="${W-pr}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/>${bars}</svg>`;
+}
+
+/* ---------- ADMIN ---------- */
+async function loadUsers(){
+  try{ const r = await api('GET','/api/users'); S.adminUsers = r.users; schedule(); }
+  catch(e){ handleWriteErr(e); }
+}
+function usersCard(){
+  const list = S.adminUsers;
+  const roleOpts = sel => Object.entries(ROLE_LABEL).map(([k,v])=>`<option value="${k}" ${k===sel?'selected':''}>${v}</option>`).join('');
+  return `<div class="card pad">
+    <h2>3 · Medarbeidere og tilgang</h2>
+    <p class="sub" style="margin-top:-4px;line-height:1.6">Opprett en konto per person. <b>Medarbeider</b> kan migrere, <b>Kun lesing</b> passer for storskjerm, <b>Koordinator</b> har full tilgang. Del adressen <code>${esc(location.origin)}/#migrer</code> (mobil) eller <code>${esc(location.origin)}/#dashboard</code> (storskjerm).</p>
+    ${!list ? '<div class="skel" style="height:120px"></div>' : `<div class="tbl-wrap"><table class="utbl">
+      <thead><tr><th>Navn</th><th>Rolle</th><th class="r">Behandlet</th><th>Sist innlogget</th><th></th></tr></thead>
+      <tbody>${list.map(u=>`<tr class="${u.active?'':'off'}" data-key="u${u.id}">
+        <td><b style="font-weight:600">${esc(u.name)}</b>${u.id===S.me.id?' <span class="muted">(deg)</span>':''}<div class="rsub">${esc(u.username)}${u.active?'':' · deaktivert'}</div></td>
+        <td><select class="input" data-chg="uRole" data-uid="${u.id}" ${u.active?'':'disabled'}>${roleOpts(u.role)}</select></td>
+        <td class="r num">${fmt(u.behandlet)}</td>
+        <td class="rsub">${u.last_login?timeStr(u.last_login):'Aldri'}</td>
+        <td class="r" style="white-space:nowrap"><button class="btn sm ghost" data-act="uPw" data-uid="${u.id}">Nytt passord</button> ${u.id===S.me.id?'':`<button class="btn sm ${u.active?'danger':'ghost'}" data-act="uActive" data-uid="${u.id}">${u.active?'Deaktiver':'Aktiver'}</button>`}</td>
+      </tr>`).join('')}</tbody></table></div>`}
+    <form data-form="newUser" style="margin-top:18px;border-top:1px solid var(--line);padding-top:16px">
+      <h2 style="margin-bottom:10px">Ny konto</h2>
+      <div class="two">
+        <div class="field"><label for="nuName">Fullt navn</label><input class="input" id="nuName" name="name" data-keep required></div>
+        <div class="field"><label for="nuUser">Brukernavn</label><input class="input" id="nuUser" name="username" data-keep required autocapitalize="off" spellcheck="false" placeholder="f.eks. kari.nordmann"></div>
+        <div class="field"><label for="nuRole">Rolle</label><select class="input" id="nuRole" name="role" data-keep>${roleOpts('medarbeider')}</select></div>
+        <div class="field"><label for="nuPw">Midlertidig passord</label><div style="display:flex;gap:8px"><input class="input" id="nuPw" name="password" data-keep required minlength="8" autocomplete="off"><button class="btn ghost" type="button" data-act="genPw" style="flex:none">Lag</button></div></div>
+      </div>
+      <button class="btn primary" type="submit">${IC.plus} Opprett konto</button>
+      <p class="note-sm">Gi passordet til personen. De kan bytte det selv under <b>Konto</b>.</p>
+    </form>
+  </div>`;
+}
+function adminView(){
+  if (!S.canEdit) return `<div class="empty">Kun for koordinator.</div>`;
+  const all = rows();
+  const imp = S.imp;
+  let impHtml = '';
+  if (imp && imp.stage==='map'){
+    const opts = sel => imp.headers.map((h,i)=>`<option value="${i}" ${i===sel?'selected':''}>${esc(h||('Kolonne '+(i+1)))}</option>`).join('');
+    const p = imp.preview;
+    impHtml = `<div style="margin-top:16px">
+      <div class="two">
+        ${imp.sheets.length>1?`<div class="field"><label>Ark</label><select class="input" data-chg="impSheet">${imp.sheets.map(s=>`<option ${s===imp.sheet?'selected':''}>${esc(s)}</option>`).join('')}</select></div>`:''}
+        <div class="field"><label>Kolonne med gammel EPJ-ID</label><select class="input" data-chg="impId">${opts(imp.ci)}</select></div>
+        <div class="field"><label>Kolonne med avdeling</label><select class="input" data-chg="impAvd"><option value="-1" ${imp.ca===-1?'selected':''}>(ingen – alt i én avdeling)</option>${opts(imp.ca)}</select></div>
+      </div>
+      <div class="stats-inline"><span class="badge pagar">${fmt(p.nye.length)} nye</span><span class="badge ny">${fmt(p.avd.size)} avdelinger</span>${p.finnes?`<span class="badge ny">${fmt(p.finnes)} finnes fra før (hoppes over)</span>`:''}${p.dup?`<span class="badge avvik">${fmt(p.dup)} duplikater i fila</span>`:''}${p.tomme?`<span class="badge ny">${fmt(p.tomme)} tomme rader</span>`:''}</div>
+      <div class="tbl-wrap" style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:12px"><table><thead><tr><th>Avdeling</th><th class="r">Nye brukere</th></tr></thead><tbody>${[...p.avd.entries()].sort((a,b)=>a[0].localeCompare(b[0],'nb')).map(([n,v])=>`<tr><td>${esc(n)}</td><td class="r num">${fmt(v)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="note-sm">Eksempel: ${p.nye.slice(0,3).map(x=>`<code>${esc(x.id)}</code> → ${esc(x.avd)}`).join(', ')||'–'}</p>
+      <p class="note-sm">Personvern: kun de to valgte kolonnene sendes til serveren og lagres. Andre kolonner (navn, fødselsnummer o.l.) forlater aldri nettleseren.</p>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn ghost" data-act="impCancel">Avbryt</button><button class="btn primary" data-act="impGo" ${p.nye.length?'':'disabled'} style="flex:1">Importer ${fmt(p.nye.length)} brukere</button></div>
+    </div>`;
+  } else if (imp && imp.stage==='run'){
+    impHtml = `<div style="margin-top:16px;display:flex;gap:12px;align-items:center"><span class="spin"></span><p class="sub" style="margin:0">${esc(imp.label||'Importerer…')} ${imp.total?fmt(imp.total)+' brukere':''}</p></div>`;
+  }
+  const items = checklist();
+  const tittel = S.titleDraft ?? S.config?.tittel ?? '';
+  return `<div class="adm fade" data-key="v-admin">
+    <div class="card pad">
+      <h2>1 · Last opp Excel</h2>
+      <p class="sub" style="margin-top:-4px">Fila trenger én kolonne med gammel EPJ-ID og én med avdeling. Første rad brukes som overskrift. Du kan laste opp flere filer – ID-er som allerede finnes, hoppes over og beholder status.</p>
+      ${imp && imp.stage==='run' ? '' : `<label class="drop" id="drop">${IC.upload}<div style="font-weight:600;margin-top:6px">Velg eller slipp .xlsx / .xls / .csv</div><div class="note-sm">Fila leses i nettleseren – bare ID og avdeling lagres</div><input type="file" id="fileIn" data-chg="file" accept=".xlsx,.xls,.csv" class="hidden"></label>`}
+      ${impHtml}
+    </div>
+    <div class="card pad">
+      <h2>2 · Oppsett</h2>
+      <div class="field"><label for="titleIn">Navn på migreringen (vises øverst og på dashboardet)</label><input class="input" id="titleIn" data-in="title" value="${esc(tittel)}" placeholder="F.eks. Gjøvik kommune – migrering til ny EPJ"></div>
+      <div class="field"><label>Sjekkliste per bruker</label>
+        <div id="ckList">${items.map((it,i)=>`<div class="ci"><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}"><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div>`).join('')}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="ckAdd">${IC.plus} Legg til punkt</button><button class="btn sm primary" data-act="cfgSave">Lagre oppsett</button>${S._ckDraft||S.titleDraft!=null?'<span class="note-sm" style="align-self:center">Ulagrede endringer</span>':''}</div>
+      </div>
+    </div>
+    ${usersCard()}
+    <div class="card pad">
+      <h2>Eksport og opprydding</h2>
+      <p class="sub" style="margin-top:-4px">${fmt(all.length)} brukere i ${fmt(avdKeys().length)} avdelinger.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn ghost" href="/api/export.csv" download>${IC.download} Last ned status som CSV</a><button class="btn danger" data-act="wipe" ${all.length?'':'disabled'}>${IC.trash} Slett alle brukere</button></div>
+      <p class="note-sm">CSV-en åpnes direkte i Excel (semikolon-separert, UTF-8).</p>
+    </div>
+  </div>`;
+}
+function guessCols(headers){
+  const H = headers.map(h=>String(h||'').toLowerCase());
+  let ci = H.findIndex(h=>/epj/.test(h) && /id|nr/.test(h));
+  if (ci<0) ci = H.findIndex(h=>/\bid\b|^id|id$|nummer|\bnr\b|pasient|bruker/.test(h));
+  if (ci<0) ci = 0;
+  let ca = H.findIndex((h,i)=>i!==ci && /avd|avdeling|enhet|tjenestested|sone|team|tjeneste/.test(h));
+  if (ca<0) ca = headers.length>1 ? (ci===0?1:0) : -1;
+  return {ci, ca};
+}
+function loadSheet(){
+  const imp = S.imp; const ws = imp.wb.Sheets[imp.sheet];
+  const aoa = XLSX.utils.sheet_to_json(ws, {header:1, raw:false, defval:''});
+  let hi = aoa.findIndex(r=>r.some(c=>String(c).trim()!==''));
+  if (hi<0) hi=0;
+  imp.headers = (aoa[hi]||[]).map(String);
+  imp.data = aoa.slice(hi+1);
+  const g = guessCols(imp.headers); imp.ci=g.ci; imp.ca=g.ca;
+  buildPreview();
+}
+function buildPreview(){
+  const imp = S.imp;
+  const existing = new Set(rows().map(r=>String(r.epjId).trim().toLowerCase()));
+  const seen = new Set(); const nye=[]; const avd=new Map(); let dup=0, tomme=0, finnes=0;
+  for (const r of imp.data){
+    const id = String(r[imp.ci] ?? '').trim();
+    if (!id){ tomme++; continue; }
+    const key = id.toLowerCase();
+    if (seen.has(key)){ dup++; continue; } seen.add(key);
+    if (existing.has(key)){ finnes++; continue; }
+    const a = imp.ca>=0 ? (String(r[imp.ca] ?? '').trim() || 'Uten avdeling') : 'Alle';
+    nye.push({id, avd:a}); avd.set(a, (avd.get(a)||0)+1);
+  }
+  imp.preview = {nye, avd, dup, tomme, finnes};
+}
+async function handleFile(f){
+  if (!f) return;
+  if (typeof XLSX==='undefined'){ toast('Excel-leseren lastet ikke. Last siden på nytt.'); return; }
+  try{
+    const buf = await f.arrayBuffer();
+    let wb;
+    if (/\.(csv|txt)$/i.test(f.name)){
+      // CSV: prøv UTF-8 først, ellers Windows-1252 (vanlig fra norsk Excel) – så æøå blir riktig
+      let text; try { text = new TextDecoder('utf-8', {fatal:true}).decode(buf); } catch { text = new TextDecoder('windows-1252').decode(buf); }
+      wb = XLSX.read(text.replace(/^﻿/, ''), {type:'string', raw:true});
+    } else wb = XLSX.read(buf, {type:'array'});
+    S.imp = {stage:'map', wb, sheets:wb.SheetNames, sheet:wb.SheetNames[0], fileName:f.name};
+    loadSheet(); render();
+  }catch(e){ console.warn(e); toast('Kunne ikke lese fila. Er det en gyldig Excel/CSV?'); }
+}
+async function runImport(){
+  const imp = S.imp; const nye = imp.preview.nye;
+  S.imp = {stage:'run', total:nye.length, label:'Importerer'}; render();
+  try{
+    const r = await api('POST','/api/import',{rows:nye.map(x=>({id:x.id, avd:x.avd}))});
+    await loadState();
+    toast(`✓ Importerte ${fmt(r.inserted)} brukere${r.skipped?` · ${fmt(r.skipped)} fantes fra før`:''}`, null, null, 6000);
+  }catch(e){ handleWriteErr(e); }
+  finally{ S.imp=null; render(); }
+}
+function readCkInputs(){ return [...document.querySelectorAll('[data-ck]')].map(el=>({id:el.dataset.ck, tekst:el.value.trim()})); }
+function setCkDraft(list){ S._ckDraft = list; S.config = {...(S.config||{}), sjekkliste:list}; render(); }
+async function saveConfig(){
+  const list = readCkInputs().filter(x=>x.tekst);
+  const tittel = ($('#titleIn')?.value||'').trim();
+  try{
+    const r = await api('PUT','/api/config',{sjekkliste:list, tittel});
+    S._ckDraft=null; S.titleDraft=null; S.config = r.config; render(); toast('✓ Oppsett lagret');
+  } catch(e){ handleWriteErr(e); }
+}
+async function wipe(){
+  const v = await modal({title:'Slette alle brukere?', text:`Dette sletter alle ${fmt(rows().length)} brukere og all status permanent. Skriv SLETT for å bekrefte.`, ok:'Slett alt', danger:true, input:'SLETT'});
+  if (v !== 'SLETT'){ if (v!=null) toast('Ikke slettet'); return; }
+  S.imp = {stage:'run', label:'Sletter…'}; render();
+  try{ await api('POST','/api/wipe',{confirm:'SLETT'}); closeCur(); await loadState(); toast('Alle brukere er slettet'); }
+  catch(e){ handleWriteErr(e); }
+  finally{ S.imp=null; render(); }
+}
+async function updateUser(id, patch, okMsg){
+  try{ await api('PATCH', `/api/users/${id}`, patch); if (okMsg) toast(okMsg); }
+  catch(e){ handleWriteErr(e); }
+  loadUsers();
+}
+async function createUser(form){
+  const f = Object.fromEntries(new FormData(form));
+  try{
+    const r = await api('POST','/api/users', f);
+    form.reset();
+    await modal({title:'Konto opprettet', text:`Gi denne innloggingen til ${r.user.name}:\n\nBrukernavn: ${r.user.username}\nPassord: ${f.password}\n\nAdresse: ${location.origin}/#migrer`, ok:'OK', cancel:null});
+    loadUsers();
+  }catch(e){ handleWriteErr(e); }
+}
+
+/* ================= hendelser (delegert – overlever oppdateringer) ================= */
+const ACT = {
+  next: ()=>nextBruker(),
+  next2: ()=>{ closeCur(); nextBruker(); },
+  check: t=>toggleCheck(t.dataset.k),
+  done: ()=>finish('ferdig'),
+  avvik: ()=>finish('avvik'),
+  more: ()=>{ S.sheet='more'; render(); },
+  release: ()=>{ S.sheet=null; release(); },
+  extend: async ()=>{ S.sheet=null; render(); if (S.cur!=null && await op(S.cur, 'extend')) toast('Reservert i 20 nye minutter'); },
+  history: ()=>{ S.sheet=null; render(); if (S.cur!=null) showHistory(S.cur); },
+  copy: ()=>{ const d=getCur(); S.sheet=null; render(); if (d) copyId(String(d.epjId)); },
+  noteOpen: ()=>{ S.sheet=null; S.noteOpen=true; render(); setTimeout(()=>{ const ta=$('#noteTa'); if(ta){ ta.focus(); ta.scrollIntoView({block:'center',behavior:'smooth'}); } },60); },
+  avdSheet: ()=>{ S.sheet='avd'; render(); },
+  pickAvd: t=>{ S.avdFilter=t.dataset.avd; ls.set('avdFilter',S.avdFilter); S.sheet=null; haptic(); render(); },
+  search: ()=>{ S.sheet='search'; S.search=''; render(); setTimeout(()=>$('#searchIn')?.focus(),80); },
+  open: t=>{ const id=+t.dataset.open; S.sheet=null; render(); openFromSearch(id); },
+  closeSheet: ()=>{ S.sheet=null; render(); },
+  noop: ()=>{},
+  celeNext: ()=>endCelebration(),
+  celeUndo: ()=>undoLast(),
+  sort: t=>{ S.sortAvd=t.dataset.sort; ls.set('sortAvd',S.sortAvd); render(); },
+  reopen: t=>reopen(+t.dataset.reopen),
+  fs: ()=>{ try{ const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); if (p && p.catch) p.catch(()=>toast('Fullskjerm er ikke tillatt her – trykk F11.')); }catch{ toast('Fullskjerm er ikke tillatt her – trykk F11.'); } },
+  impCancel: ()=>{ S.imp=null; render(); },
+  impGo: ()=>runImport(),
+  ckAdd: ()=>{ const l=readCkInputs(); l.push({id:'k'+Date.now().toString(36), tekst:''}); setCkDraft(l); setTimeout(()=>{const ins=document.querySelectorAll('[data-ck]'); ins[ins.length-1]?.focus();},30); },
+  ckDel: t=>{ const l=readCkInputs(); l.splice(+t.dataset.i,1); setCkDraft(l); },
+  ckUp: t=>{ const l=readCkInputs(); const i=+t.dataset.i; if(i>0){[l[i-1],l[i]]=[l[i],l[i-1]];} setCkDraft(l); },
+  cfgSave: ()=>saveConfig(),
+  wipe: ()=>wipe(),
+  logout: ()=>logout(),
+  genPw: ()=>{ const el=$('#nuPw'); if (el){ el.value = genPassword(); el.focus(); el.select(); } },
+  uPw: async t=>{
+    const u = S.adminUsers?.find(x=>x.id===+t.dataset.uid); if (!u) return;
+    const pw = await modal({title:`Nytt passord for ${u.name}`, text:'Personen blir logget ut på alle enheter og må logge inn med det nye passordet.', ok:'Lagre passord', input:'Minst 8 tegn', value:genPassword()});
+    if (pw==null) return;
+    if (pw.length<8){ toast('Passordet må ha minst 8 tegn.'); return; }
+    await updateUser(u.id, {password:pw});
+    await modal({title:'Passord endret', text:`Brukernavn: ${u.username}\nNytt passord: ${pw}`, ok:'OK', cancel:null});
+  },
+  uActive: async t=>{
+    const u = S.adminUsers?.find(x=>x.id===+t.dataset.uid); if (!u) return;
+    if (u.active){
+      const ok = await modal({title:`Deaktivere ${u.name}?`, text:'Personen logges ut og kan ikke logge inn igjen. Det de har gjort, beholdes i oversikten. Du kan aktivere kontoen igjen senere.', ok:'Deaktiver', danger:true});
+      if (!ok) return;
+    }
+    updateUser(u.id, {active:!u.active}, u.active ? 'Kontoen er deaktivert' : 'Kontoen er aktivert');
+  }
+};
+const INP = {
+  note: t=>noteInput(t.value),
+  search: t=>{ S.search=t.value; render(); },
+  title: t=>{ S.titleDraft = t.value; },
+  ck: ()=>{ S._ckDraft = readCkInputs(); S.config = {...S.config, sjekkliste:S._ckDraft}; }
+};
+const CHG = {
+  file: t=>handleFile(t.files[0]),
+  impSheet: t=>{ S.imp.sheet=t.value; loadSheet(); render(); },
+  impId: t=>{ S.imp.ci=+t.value; buildPreview(); render(); },
+  impAvd: t=>{ S.imp.ca=+t.value; buildPreview(); render(); },
+  uRole: t=>updateUser(+t.dataset.uid, {role:t.value}, 'Rollen er endret')
+};
+const FORM = {
+  login: f=>submitAuth('login', f),
+  setup: f=>submitAuth('setup', f),
+  password: f=>submitPassword(f),
+  newUser: f=>createUser(f)
+};
+function haptic(ms=8){ /* ms kan være tall eller mønster */ try{ if (navigator.vibrate) navigator.vibrate(ms); }catch{} }
+document.addEventListener('click', e=>{
+  const t = e.target.closest('[data-act]'); if (!t || !($('#app').contains(t) || $('#overlay').contains(t))) return;
+  if (t.disabled) return;
+  const f = ACT[t.dataset.act]; if (!f) return;
+  if (t.dataset.act!=='noop' || e.target===t) e.preventDefault();
+  if (t.dataset.act==='noop') { e.stopPropagation(); return; }
+  f(t, e);
+});
+document.addEventListener('submit', e=>{ const f=e.target; if (f.dataset && FORM[f.dataset.form]){ e.preventDefault(); FORM[f.dataset.form](f); } });
+document.addEventListener('input', e=>{ const t=e.target; if (t.dataset && INP[t.dataset.in]) INP[t.dataset.in](t); });
+document.addEventListener('change', e=>{ const t=e.target; if (t.dataset && CHG[t.dataset.chg]) CHG[t.dataset.chg](t); });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && e.target.id==='searchIn'){ e.target.blur(); } });
+document.addEventListener('dragover', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
+document.addEventListener('dragleave', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d) d.classList.remove('over'); });
+document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); handleFile(e.dataTransfer.files[0]); } });
+// lagre ventende endringer før siden lukkes
+addEventListener('pagehide', ()=>{ for (const id of Object.keys(Q)) if (Q[id].pending){ try{ fetch(`/api/brukere/${id}`, {method:'PATCH', keepalive:true, credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Q[id].pending)}); }catch{} } });
+
+/* ================= boot ================= */
+// hvert 30. sek: oppdater nedtelling og utløpte reservasjoner (bare tekst endres – ingen skriving)
+setInterval(()=>{ if (S.me && S.view!=='admin' && !document.hidden) schedule(); }, 30000);
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) schedule(); });
+(async function boot(){
+  render();
+  for (let i=0;;i++){
+    try{
+      const r = await api('GET','/api/me');
+      S.authChecked = true; S.setupNeeded = r.setupNeeded;
+      if (r.user){ await afterLogin(r.user); }
+      else { setLive('','Ikke innlogget'); render(); }
+      return;
+    }catch{
+      S.stale = true; setLive('warn','Får ikke kontakt'); render();
+      await sleep(Math.min(10000, 1000*(i+1)));
+    }
+  }
+})();

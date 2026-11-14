@@ -1,105 +1,259 @@
 # EPJ-migrering
 
-Verktøy for manuell migrering av brukere fra gammel til ny EPJ. Koordinator laster
-opp en Excel-liste med gamle EPJ-ID-er og avdeling; medarbeiderne henter én og én
-bruker på mobil, huker av sjekklisten og markerer **Ferdig** eller **Avvik**. Et
-dashboard viser fremdrift live – fint på storskjerm.
+Verktøy for manuell migrering av brukere fra gammel til ny EPJ. Koordinator laster opp en
+Excel-liste med gamle EPJ-ID-er og avdeling. Medarbeiderne henter én og én bruker (typisk på
+mobil), huker av sjekklisten og markerer **Ferdig** eller **Avvik**. En live oversikt viser
+fremdrift, også på storskjerm uten innlogging.
 
-Opprinnelig en claude.ai-artefakt; nå en selvstendig app med egen server,
-SQLite-database og innlogging.
+Appen er en selvstendig Node.js-tjeneste med SQLite-database og egen innlogging. Det er ingen
+byggesteg og ingen eksterne tjenester utover nettfonter fra Google Fonts.
+
+**Innhold:** [Kom i gang](#kom-i-gang) · [Docker](#docker) · [Bruk](#bruk) · [Roller](#roller) ·
+[Infoskjermer](#infoskjermer-uten-innlogging) · [Konfigurasjon](#konfigurasjon) ·
+[Sikkerhet](#sikkerhet) · [Driftssjekkliste](#driftssjekkliste) ·
+[Backup](#backup-og-gjenoppretting) · [Utvikling](#utvikling)
+
+---
 
 ## Kom i gang
 
-Krever **Node.js 22.13 eller nyere** (bruker den innebygde `node:sqlite` – ingen
-native avhengigheter).
+Krever **Node.js 22.13 eller nyere** (bruker innebygde `node:sqlite`, ingen native avhengigheter).
 
 ```bash
-cd epj-migrering
-npm install
+npm ci
 npm start
 ```
 
-Åpne <http://localhost:3000>. Første gang blir du bedt om å opprette
-koordinator-kontoen. Deretter:
+Skal notatene krypteres i databasen, sett nøkkelen før første oppstart
+(se [Kryptering av notater](#kryptering-av-notater)):
 
-1. **Admin → Last opp Excel**: velg kolonne for EPJ-ID og avdeling. Bare disse to
-   kolonnene sendes til serveren – navn, fødselsnummer o.l. forlater aldri nettleseren.
-2. **Admin → Medarbeidere og tilgang**: opprett en konto per person og gi dem
-   brukernavn + midlertidig passord. De kan bytte passord selv under **Konto**.
-3. Del adressen: `…/#migrer` på mobil, `…/#dashboard` på storskjerm.
+```bash
+export DATA_KEY="$(openssl rand -base64 32)"   # lagre verdien trygt, du trenger den hver gang appen starter
+npm start
+```
+
+Åpne <http://localhost:3000>. Første gang oppretter du koordinator-kontoen. **Gjør dette
+umiddelbart etter at tjenesten er startet:** så lenge det ikke finnes noen brukere, kan den som
+først åpner siden opprette koordinatoren. Du kan også opprette den fra serveren (se
+[Glemt passord](#glemt-passord-og-første-koordinator)) før tjenesten gjøres tilgjengelig.
+
+## Docker
+
+```bash
+docker build -t epj-migrering .
+
+docker run -d --name epj-migrering --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 \
+  -v epj-data:/data \
+  -e COOKIE_SECURE=1 \
+  -e TRUST_PROXY=1 \
+  -e DATA_KEY="$(cat nokkel.txt)" \
+  epj-migrering
+```
+
+- Databasen ligger i volumet `/data`. Uten volum mister du alt når containeren fjernes.
+- Containeren kjører som ikke-privilegert bruker (`node`) og har en helsesjekk (`/healthz`).
+- `-p 127.0.0.1:3000:3000` gjør at bare en proxy på samme maskin når appen. Sett en
+  HTTPS-proxy (Caddy, nginx, Traefik …) foran, se [Driftssjekkliste](#driftssjekkliste).
+- `TRUST_PROXY=1` skal **bare** settes når en proxy står foran og overskriver `X-Forwarded-For`.
+  Står appen direkte på nettet, må variabelen utelates, ellers kan hvem som helst forfalske
+  IP-adressen sin.
+- Opprett eller tilbakestill koordinator i en kjørende container:
+
+```bash
+docker exec -it epj-migrering node --disable-warning=ExperimentalWarning server/cli.js brukernavn "Fullt navn" passord123
+```
+
+## Bruk
+
+1. **Admin → Import:** last opp Excel/CSV og velg kolonnene for gammel EPJ-ID og avdeling.
+   Bare disse to kolonnene sendes til serveren. Navn, fødselsnummer og andre kolonner forlater
+   aldri nettleseren. Importen kan gjøres i flere omganger, og ID-er som allerede finnes hoppes
+   over. Når den er ferdig, får du en oppsummering med antall importert, hoppet over og per avdeling.
+2. **Admin → Medarbeidere:** opprett en konto per person, eller lag en engangslenke/QR-kode
+   for innlogging uten passord.
+3. **Admin → Oppsett:** gi migreringen et navn og tilpass sjekklisten.
+4. Medarbeiderne åpner `…/#migrer` (mobil) og trykker «Hent neste bruker». Oversikten ligger på `…/#dashboard`.
+5. **Admin → Eksport og sikkerhetskopi:** last ned status som CSV (semikolon, UTF-8, åpnes rett i Excel) eller en komplett sikkerhetskopi.
+
+Så lenge databasen er tom, vises en **Info**-fane i stedet for Migrer, med en veiledning i fire
+steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
+
+**Slik fungerer det**
+
+- **Reservasjon:** «Hent neste bruker» reserverer atomisk på serveren i 20 minutter, så to
+  personer aldri får samme bruker. Én aktiv reservasjon per person. Den forlenges når du krysser av.
+- **Live:** endringer pushes til alle åpne nettlesere med Server-Sent Events.
+- **Historikk:** alle handlinger (reservert, overtatt, ferdig, avvik, gjenåpnet, sjekkliste og notat endret …) logges og kan ses per bruker.
+- **Logg (koordinator):** under **Admin → Logg** ser koordinatoren hvem som har gjort hva med en gammel EPJ-ID, med tidspunkt. Søk på EPJ-ID (begynner med), filtrer på medarbeider, og velg «Vis også administrative hendelser» for import, kontoendringer, eksport og lignende. Nyeste står først, 25 per side med «Forrige»/«Neste» og totalt antall.
+  - Loggen viser at et notat er endret, men **ikke innholdet** (bortsett fra avviksnotatet, som er en del av avviket). Mange raske endringer i samme notat fra samme person slås sammen til én linje.
+  - EPJ-ID-en lagres i selve loggen, så historikken beholdes selv om brukerlista slettes («Slett alle»). Loggen slettes aldri av appen og tas med i sikkerhetskopien. Hendelser fra før denne funksjonen får EPJ-ID fylt ut automatisk ved oppstart.
+  - **Min historikk:** hver bruker ser sine egne handlinger under Konto, med samme søk på EPJ-ID og sidevisning. Andres handlinger vises ikke.
+  - Å lese loggen logges ikke. Nedlasting av CSV og sikkerhetskopi logges.
+- **Oversikt:** «Totalt» og «Dag» med timesgraf, avdelinger, medarbeidere og avvik.
 
 ## Roller
 
 | Rolle | Kan |
 |---|---|
-| **Koordinator** (`admin`) | Alt: importere, endre tittel/sjekkliste, administrere kontoer, eksportere, slette |
+| **Koordinator** (`admin`) | Alt: importere, endre oppsett, administrere kontoer og skjermer, eksportere, sikkerhetskopiere, slette |
 | **Medarbeider** | Hente, reservere, krysse av, ferdigstille, registrere avvik, gjenåpne |
-| **Kun lesing** (`leser`) | Se migrering og dashboard (f.eks. storskjerm) |
+| **Kun lesing** (`leser`) | Se migrering og oversikt |
 
-Det må alltid finnes minst én aktiv koordinator. Glemt passord: en koordinator
-setter nytt under Admin, eller fra serveren:
+Det må alltid finnes minst én aktiv koordinator. Serveren avviser endringer som ville fjernet den siste.
+
+### Glemt passord og første koordinator
+
+En koordinator kan sette nytt passord under Admin → Medarbeidere. Fra serveren:
 
 ```bash
 npm run create-admin -- brukernavn "Fullt navn" nyttPassord123
 ```
 
-## Slik fungerer det
+Kommandoen oppretter kontoen, eller gjør en eksisterende konto til aktiv koordinator med nytt
+passord og logger den ut overalt.
 
-- **Reservasjon**: «Hent neste bruker» reserverer atomisk på serveren i 20 minutter,
-  så to personer får aldri samme bruker. Én aktiv reservasjon per person – tar du en
-  ny, slippes den forrige. Reservasjonen forlenges hver gang du krysser av.
-- **Live**: endringer pushes til alle åpne nettlesere med Server-Sent Events.
-- **Historikk**: alle handlinger (reservert, overtatt, ferdig, avvik, gjenåpnet …)
-  logges i tabellen `logg` og kan ses per bruker via «⋯ → Vis historikk».
-- **Eksport**: «Last ned status som CSV» (semikolon, UTF-8 med BOM – åpnes rett i Excel).
+## Infoskjermer uten innlogging
 
-## Konfigurasjon (miljøvariabler)
+Under **Admin → Infoskjerm** oppretter koordinatoren én skjerm per fysiske skjerm (f.eks.
+«Resepsjon»). Hver skjerm får sin **egen lenke** (`…/#skjerm=<token>`) med QR-kode og viser
+oversikten live uten innlogging.
+
+- Skjermen får bare antall, status og fremdrift per avdeling, og medarbeidere som initialer
+  («KN»). **Ingen EPJ-ID-er, notater, passord eller avviksdetaljer.**
+- Alle som har lenken kan se oversikten. Behandle den som et passord.
+- Tabellen viser online-status, IP-adresse, enhet og sist sett. Handlinger: vis lenke/QR, last
+  inn på nytt, nytt navn, **IP-begrensning**, ny lenke og slett. «Ny lenke» og «Slett» gjelder
+  bare den ene skjermen.
+- **IP-begrensning per skjerm:** lås lenken til bestemte adresser eller nettverk, f.eks.
+  `192.168.2.0/24, 10.0.0.5` (IPv4 og IPv6, maks 20). Andre adresser får samme svar som ved feil
+  lenke og teller som mislykket forsøk. Tom liste betyr at alle med lenken slipper inn.
+- Lenkene lagres i klartekst i databasen, slik at koordinator kan vise QR-koden igjen, men tas
+  **ikke** med i sikkerhetskopien.
+- **Kopier lenke:** knappen i lenke/QR-dialogen kopierer lenken. Nettleseren tillater det
+  innebygde utklippstavle-API-et bare over HTTPS eller `localhost`. Over vanlig `http://` brukes
+  en reserveløsning, og hvis nettleseren også blokkerer den, er lenken markert i feltet slik at du
+  kan kopiere med Ctrl/⌘+C. Kjør helst appen bak HTTPS.
+
+## Konfigurasjon
+
+Miljøvariabler:
 
 | Variabel | Standard | Beskrivelse |
 |---|---|---|
 | `PORT` | `3000` | Port serveren lytter på |
 | `HOST` | `0.0.0.0` | Adresse serveren binder til |
-| `DB_FILE` | `./data/epj-migrering.sqlite` | Sti til SQLite-fila |
-| `COOKIE_SECURE` | – | Sett til `1` når appen kjøres bak HTTPS |
-| `TRUST_PROXY` | – | F.eks. `1` bak nginx/Caddy, så innloggingsbegrensning bruker riktig IP |
-| `TZ` | systemets | Tidssone for tidspunkt i CSV-eksporten (f.eks. `Europe/Oslo`) |
+| `DB_FILE` | `./data/epj-migrering.sqlite` (Docker: `/data/epj-migrering.sqlite`) | Sti til SQLite-fila |
+| `COOKIE_SECURE` | – | `1` når appen nås over HTTPS. Setter `Secure` på cookien og slår på HSTS |
+| `TRUST_PROXY` | – | Antall proxyer foran appen (f.eks. `1`). Se advarsel under |
+| `ALLOW_IPS` | – | Kommaseparert liste med IP-er/nettverk (f.eks. `192.168.0.0/16,10.0.0.5`). Alle andre får 404 på hele appen |
+| `DATA_KEY` | – | Nøkkel (32 byte, base64 eller 64 hex-tegn) som krypterer notater og historikk i databasen. Lag en med `openssl rand -base64 32`. Se [Kryptering av notater](#kryptering-av-notater) |
+| `DATA_KEY_FILE` | – | Som `DATA_KEY`, men leser nøkkelen fra en fil (f.eks. Docker secret) |
+| `TZ` | systemets (Docker: `Europe/Oslo`) | Tidssone for tidspunkt i CSV-eksporten |
 
-## Drift
+`ALLOW_IPS` settes på serveren og ikke i appen, så en feil rettes ved å endre variabelen og
+restarte. Ugyldig verdi stopper oppstart. Helsesjekken `/healthz` virker uansett, men bare fra
+serveren selv, og den svarer bare «ok».
 
-**Docker:**
+> **`TRUST_PROXY` og `ALLOW_IPS`:** appen stoler på `X-Forwarded-For` når `TRUST_PROXY` er satt.
+> Sett den bare når en proxy overskriver headeren, og la den være av når appen står åpent på nettet.
+> Er den satt feil, kan angripere omgå både IP-begrensningene og innloggingsbegrensningen.
+> Er den ikke satt bak en proxy, ser appen proxyens adresse, og IP-visning og begrensninger blir feil.
+
+## Sikkerhet
+
+Appen behandler EPJ-ID-er og fritekstnotater om brukere. **Skriv aldri personidentifiserende
+opplysninger (navn, fødselsnummer, diagnoser) i notatfeltet**, og bruk appen bare i nett og på
+enheter som er godkjent for dette.
+
+### Innlogging og sesjoner
+- Passord hashes med **scrypt** (salt per passord), minst 8 tegn. Passord og tokens sammenlignes i konstant tid, og ukjente brukernavn gir samme svar og omtrent samme svartid som feil passord.
+- Sesjoner er tilfeldige 256-bit tokens i en `HttpOnly`, `SameSite=Lax` cookie (`Secure` med `COOKIE_SECURE=1`). Bare **SHA-256 av tokenet** lagres i databasen. De varer 14 dager med glidende utløp, og et nytt token utstedes ved hver innlogging.
+- Deaktivering eller nytt passord logger kontoen ut på alle enheter umiddelbart og avslutter åpne live-forbindelser. Når du bytter eget passord, logges de andre enhetene ut.
+- **Engangslenke/QR for innlogging:** 256-bit token, virker én gang, utløper etter 24 timer, erstattes av en ny lenke og slettes ved deaktivering eller nytt passord. Tokenet ligger i URL-fragmentet (`#inn=…`) som aldri sendes til serveren, fjernes fra adressefeltet med en gang, og bare SHA-256 av det lagres. QR-koden lages i nettleseren.
+- Rate-limiting i minnet: maks 10 feil per IP og brukernavn per 15 minutter for innlogging, innloggingslenker, bytte av passord og skjermlenker. Tabellen har en øvre grense, så den ikke kan fylle minnet.
+
+### Kryptering av notater
+Sett `DATA_KEY` (eller `DATA_KEY_FILE`) så krypteres **notater og historikkdetaljer** i databasen med
+AES-256-GCM. Nøkkelen ligger bare på serveren, aldri i databasen, så en stjålet databasefil,
+sikkerhetskopi eller disk/volum ikke gir tilgang til notatene uten nøkkelen.
 
 ```bash
-docker build -t epj-migrering .
-docker run -d -p 3000:3000 -v epj-data:/data -e COOKIE_SECURE=1 -e TRUST_PROXY=1 epj-migrering
+openssl rand -base64 32          # lag nøkkelen, og lagre den et trygt sted, atskilt fra sikkerhetskopiene
+docker run … -e DATA_KEY="…" …   # eller -v /sti/nokkel:/run/secrets/datakey:ro -e DATA_KEY_FILE=/run/secrets/datakey
 ```
 
-Kjør alltid bak HTTPS (f.eks. Caddy eller nginx) i produksjon – appen inneholder
-EPJ-ID-er og notater om brukere.
+- Sjekk at krypteringen er på: ved oppstart skal det **ikke** komme feilmelding, og i databasen
+  starter notatene med `enc:v1:` (`sqlite3 data/epj-migrering.sqlite "select notat from brukere where notat <> '' limit 1"`; i Docker ligger databasen i volumet som `/data/epj-migrering.sqlite`).
+- Bytte av nøkkel (rotasjon) støttes ikke i appen ennå. Behold nøkkelen så lenge databasen brukes.
+- Slås kryptering på i en database som allerede har notater, krypteres de eksisterende ved oppstart, og gammel klartekst fjernes fra ubrukte sider og loggfila.
+- Appen **nekter å starte** hvis databasen er kryptert og nøkkelen mangler eller er feil, så notater ikke blir uleselige eller overskrevet ved en inkurie.
+- **Mister du nøkkelen, er notatene borte for godt.** Oppbevar den i en passordbehandler eller hemmelighetslager, og bruk samme nøkkel ved gjenoppretting av en sikkerhetskopi.
+- Ikke kryptert: EPJ-ID-er, avdelinger, status og tidspunkter (trengs for oppslag, sortering og oversikt), og passord-hasher (er allerede hashet). EPJ-ID-er alene er ikke knyttet til navn i appen.
+- Dekker ikke en angriper som allerede har kontroll over den kjørende serveren, siden nøkkelen da ligger i minnet. Diskkryptering anbefales fortsatt.
 
-**Backup:** databasen er én fil. Ta sikker kopi mens appen kjører med
+### Tilgangsstyring
+- Alle API-kall krever innlogging, bortsett fra `/api/me`, innlogging, førstegangsoppsett (bare når det ikke finnes brukere), skjermlenker og `/healthz`.
+- Roller håndheves på serveren for hvert kall. Klienten er bare presentasjon.
+- Alle endrende kall må være `application/json` og komme fra samme opprinnelse (CSRF-vern, i tillegg til `SameSite`). Proxyen må sende `Host`-headeren uendret videre.
+- Skjermlenker har en egen, anonymisert datavisning, sammenlignes i konstant tid, kan låses til IP, og kan slås av eller byttes enkeltvis.
+- **Global IP-begrensning** med `ALLOW_IPS` (se Konfigurasjon).
+- Viktige handlinger (import, kontoendringer, nye lenker, CSV-eksport, sikkerhetskopi …) og alt som skjer med en EPJ-ID logges med hvem som gjorde dem. Koordinator leser loggen under Admin → Logg (`GET /api/logg`, kun admin).
+
+### Nettleser og data
+- Alle svar får `Content-Security-Policy` (kun egne skript, ingen inline-skript eller `eval`, ingen innramming), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` og, med `COOKIE_SECURE=1`, HSTS.
+- API-svar sendes med `Cache-Control: no-store`.
+- Klienten escaper alle verdier fra brukere og database før de vises. Alle SQL-kall bruker parametere.
+- CSV-eksporten nøytraliserer celler som starter med `=`, `+`, `-` eller `@` (formelinjeksjon).
+- Forespørsler er begrenset til 1 MB. Importer sendes i små bolker.
+- IP-adresse og enhet for åpne forbindelser holdes bare i minnet, vises bare for koordinator, og lagres ikke eller tas med i sikkerhetskopi.
+
+### Avhengigheter
+Tre direkte avhengigheter: `express`, `qrcode-generator` og `xlsx` (SheetJS 0.20.3, hentet fra
+SheetJS sitt eget CDN siden den ikke publiseres til npm, og servert lokalt fra appen).
+`npm audit --omit=dev` gir 0 kjente sårbarheter. Kjør den regelmessig, og bygg imaget på nytt
+for å få sikkerhetsoppdateringer i Node og basisimaget.
+
+### Kjente begrensninger
+- Ingen tofaktorinnlogging. Beskytt appen med nettverkstilgang (`ALLOW_IPS`, VPN eller brannmur) hvis den skal nås utenfor interne nett.
+- Rate-limiting ligger i minnet og nullstilles ved omstart.
+- Notater lagres i klartekst hvis `DATA_KEY` ikke er satt (se Kryptering av notater). EPJ-ID-er og status lagres alltid i klartekst. Bruk diskkryptering på serveren/volumet.
+- En sikkerhetskopi inneholder passord-hasher og notater (krypterte hvis `DATA_KEY` er satt). Behandle den som sensitiv.
+- Førstegangsoppsettet er åpent til første koordinator er opprettet.
+
+## Driftssjekkliste
+
+- [ ] Kjør bak **HTTPS** (Caddy, nginx, Traefik …) og sett `COOKIE_SECURE=1`.
+- [ ] Sett `TRUST_PROXY=1` hvis (og bare hvis) en proxy som overskriver `X-Forwarded-For` står foran. Publiser appens port kun mot proxyen.
+- [ ] Vurder `ALLOW_IPS` med kontorets nettverk, eller begrens i brannmur/proxy.
+- [ ] Opprett koordinator med en gang, og bruk et langt, unikt passord.
+- [ ] Sett `DATA_KEY` og lagre nøkkelen trygt, atskilt fra sikkerhetskopiene.
+- [ ] Monter et persistent volum for databasen og krypter disken.
+- [ ] Ta jevnlig sikkerhetskopi og test at den kan gjenopprettes.
+- [ ] Opprett én konto per person. Deaktiver kontoer når noen slutter.
+- [ ] Når migreringen er ferdig: eksporter CSV, ta en siste sikkerhetskopi, bruk **Admin → Eksport → Slett alle brukere**, og slett deretter databasen/volumet.
+
+Eksempel på proxy med Caddy:
+
+```
+migrering.example.no {
+  reverse_proxy 127.0.0.1:3000
+}
+```
+
+De live-forbindelsene (SSE) må ikke bufres av proxyen. Caddy gjør dette riktig som standard.
+For nginx: `proxy_buffering off;` og `proxy_read_timeout 1h;`.
+
+## Backup og gjenoppretting
+
+- **I appen:** Admin → Eksport og sikkerhetskopi → «Last ned sikkerhetskopi». Gir en SQLite-fil uten innloggingsøkter, ubrukte innloggingslenker og skjermlenker.
+- **Fra serveren** (mens appen kjører):
 
 ```bash
 sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
 ```
 
-## Sikkerhet
-
-- Passord hashes med scrypt; sesjoner er tilfeldige tokens i en `HttpOnly`,
-  `SameSite=Lax`-cookie (bare SHA-256 av tokenet lagres i databasen), 14 dagers
-  glidende utløp.
-- Alle endrende API-kall må være JSON og komme fra samme opprinnelse (CSRF-vern).
-- Maks 10 feilede innlogginger per IP/brukernavn per 15 minutter.
-- Deaktivering eller nytt passord logger personen ut av alle enheter umiddelbart.
-- CSV-eksporten nøytraliserer celler som starter med `=`, `+`, `-`, `@` (formel-injeksjon).
-
-**Excel-leseren:** appen serverer SheetJS (`xlsx@0.18.5` fra npm) lokalt, så den
-ikke er avhengig av CDN. Denne versjonen har kjente sårbarheter ved parsing av
-ondsinnede filer (bare koordinatorens egen nettleser påvirkes). Nyere, fiksede
-versjoner publiseres kun på SheetJS sitt eget CDN – oppgrader med:
-
-```bash
-npm install https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
-```
+- **Gjenoppretting:** stopp appen, legg sikkerhetskopien på stedet for `DB_FILE` (i Docker: i volumet som `/data/epj-migrering.sqlite`), og start igjen med samme `DATA_KEY` hvis kryptering er brukt. Skjermlenker må lages på nytt, og brukerne må logge inn på nytt.
 
 ## Utvikling
 
@@ -111,9 +265,10 @@ npm test        # API-tester (node:test) mot en database i minnet
 ```
 server/
   index.js   oppstart
-  app.js     Express-app: auth, API, live-oppdateringer
-  db.js      SQLite-skjema
-  auth.js    passord-hashing, sesjoner, innloggingsbegrensning
+  app.js     Express-app: innlogging, API, live-oppdateringer, skjermer
+  db.js      SQLite-skjema og migreringer
+  auth.js    passord-hashing, tokens, innloggingsbegrensning
+  vault.js   kryptering av notater i databasen (DATA_KEY)
   cli.js     opprett/tilbakestill koordinator
 public/
   index.html, styles.css, app.js   klienten (ingen byggesteg)

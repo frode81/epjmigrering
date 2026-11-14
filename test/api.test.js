@@ -17,7 +17,7 @@ after(() => { server.closeAllConnections?.(); server.close(); });
 /** Liten klient som holder på cookien sin. */
 function client() {
   let cookie = '';
-  return async function call(method, path, body) {
+  const call = async function (method, path, body) {
     const headers = {};
     if (cookie) headers.cookie = cookie;
     if (method !== 'GET') headers['content-type'] = 'application/json';
@@ -28,6 +28,8 @@ function client() {
     let data; try { data = JSON.parse(text); } catch { data = text; }
     return { status: r.status, data };
   };
+  call.cookie = () => cookie;
+  return call;
 }
 
 const admin = client(), kari = client(), ola = client(), tv = client(), anon = client();
@@ -73,10 +75,11 @@ test('koordinator oppretter kontoer; roller håndheves', async () => {
 test('import hopper over duplikater og lager avdelinger', async () => {
   const rows = [{ id: 'A-1', avd: 'Sone Nord' }, { id: 'A-2', avd: 'Sone Nord' }, { id: 'B-1', avd: 'Sone Sør' }, { id: '', avd: 'x' }];
   const r = await admin('POST', '/api/import', { rows });
-  assert.deepEqual(r.data, { inserted: 3, skipped: 0, empty: 1 });
+  assert.deepEqual(r.data, { inserted: 3, skipped: 0, empty: 1, perAvd: { 'Sone Nord': 2, 'Sone Sør': 1 }, nyeAvd: ['Sone Nord', 'Sone Sør'] });
   const r2 = await admin('POST', '/api/import', { rows: [{ id: 'a-1', avd: 'Sone Nord' }, { id: 'B-2', avd: 'Sone Sør' }] });
   assert.equal(r2.data.inserted, 1);
   assert.equal(r2.data.skipped, 1);
+  assert.deepEqual(r2.data.nyeAvd, []); // avdelingen fantes fra før
   const s = await kari('GET', '/api/state');
   assert.equal(s.data.brukere.length, 4);
   assert.equal(Object.keys(s.data.avdelinger).length, 2);
@@ -121,6 +124,75 @@ test('sjekkliste, notat og ferdig/avvik', async () => {
   assert.ok(logg.data.logg.some((l) => l.handling === 'avvik'));
 });
 
+test('revisjonslogg: hvem har gjort hva med en gammel EPJ-ID (kun koordinator)', async () => {
+  const cur = (await kari('POST', '/api/next', {})).data.bruker;
+  const kariId = (await kari('GET', '/api/me')).data.user.id;
+  await kari('PATCH', `/api/brukere/${cur.id}`, { sjekk: { k1: true } });
+  await kari('PATCH', `/api/brukere/${cur.id}`, { notat: 'HEMMELIG-N' });
+  await kari('PATCH', `/api/brukere/${cur.id}`, { notat: 'HEMMELIG-NOTAT' }); // slås sammen med forrige
+  await kari('PATCH', `/api/brukere/${cur.id}`, { notat: 'HEMMELIG-NOTAT' }); // uendret: ingen ny linje
+  const r = await admin('GET', `/api/logg?epj=${encodeURIComponent(cur.epjId)}`);
+  assert.equal(r.status, 200);
+  const hs = r.data.logg.map((l) => l.handling);
+  assert.ok(hs.includes('reservert') && hs.includes('sjekkliste endret'));
+  assert.equal(hs.filter((h) => h === 'notat endret').length, 1);
+  assert.ok(r.data.logg.every((l) => l.epjId === cur.epjId && l.userId === kariId));
+  assert.deepEqual(r.data.logg.find((l) => l.handling === 'sjekkliste endret').detaljer, { punkt: 'k1', på: true });
+  assert.ok(!JSON.stringify(r.data).includes('HEMMELIG'), 'notatets innhold skal ikke ligge i loggen');
+  // filter på medarbeider og på EPJ-ID-prefiks; % og _ er ikke jokertegn
+  assert.ok((await admin('GET', `/api/logg?user=${kariId}`)).data.logg.length >= r.data.logg.length);
+  assert.equal((await admin('GET', '/api/logg?epj=%25')).data.logg.length, 0);
+  assert.equal((await admin('GET', '/api/logg?user=abc')).status, 400);
+  assert.equal((await admin('GET', '/api/logg?side=x')).status, 400);
+  assert.equal((await admin('GET', '/api/logg?side=0')).status, 400);
+  const p1 = (await admin('GET', '/api/logg?alle=1')).data;
+  assert.ok(p1.total >= 1 && p1.side === 1 && p1.sider >= 1 && p1.logg.length <= 25);
+  assert.equal((await admin('GET', '/api/logg?alle=1&side=999')).data.side, p1.sider); // for høyt sidetall klemmes
+  // administrative hendelser uten EPJ-ID vises bare med alle=1
+  assert.ok(!(await admin('GET', '/api/logg')).data.logg.some((l) => l.handling === 'oppsett'));
+  assert.ok((await admin('GET', '/api/logg?alle=1')).data.logg.some((l) => l.handling === 'oppsett'));
+  // ikke tilgjengelig for andre
+  assert.equal((await kari('GET', '/api/logg')).status, 403);
+  assert.equal((await tv('GET', '/api/logg')).status, 403);
+  assert.equal((await anon('GET', '/api/logg')).status, 401);
+  // CSV-eksport havner i loggen
+  await admin('GET', '/api/export.csv');
+  assert.ok((await admin('GET', '/api/logg?alle=1')).data.logg.some((l) => l.handling.startsWith('status eksportert')));
+  // min egen historikk: bare mine handlinger
+  const mine = await kari('GET', '/api/me/logg');
+  assert.equal(mine.status, 200);
+  assert.ok(mine.data.logg.length > 0 && mine.data.logg.some((l) => l.epjId === cur.epjId));
+  assert.ok(!(await admin('GET', '/api/me/logg')).data.logg.some((l) => l.epjId === cur.epjId));
+  assert.equal((await anon('GET', '/api/me/logg')).status, 401);
+  assert.ok((await kari('GET', `/api/me/logg?epj=${encodeURIComponent(String(cur.epjId).slice(0, 2))}`)).data.logg.every((l) => l.epjId.startsWith(String(cur.epjId).slice(0, 2))));
+  assert.equal((await kari('GET', '/api/me/logg?epj=%25')).data.total, 0);
+  // historikk per rad følger EPJ-ID-en, ikke den interne rad-ID-en (som gjenbrukes etter «slett alle»)
+  const h = await admin('GET', `/api/brukere/${cur.id}/logg`);
+  assert.ok(h.data.logg.some((l) => l.handling === 'sjekkliste endret'));
+  await kari('POST', `/api/brukere/${cur.id}/release`, {});
+});
+
+test('revisjonslogg: eldre database får EPJ-ID fylt ut i loggen', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'epj-'));
+  try {
+    const f = join(dir, 'gammel.sqlite');
+    const old = new DatabaseSync(f);
+    old.exec(`CREATE TABLE avdelinger (id INTEGER PRIMARY KEY, navn TEXT NOT NULL UNIQUE);
+      CREATE TABLE brukere (id INTEGER PRIMARY KEY, epj_id TEXT NOT NULL UNIQUE, avd_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'ny', sjekk TEXT NOT NULL DEFAULT '{}', notat TEXT NOT NULL DEFAULT '', claim_by INTEGER, claim_until INTEGER NOT NULL DEFAULT 0, done_by INTEGER, done_at INTEGER NOT NULL DEFAULT 0, rad INTEGER NOT NULL DEFAULT 0, import_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE logg (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id INTEGER, bruker_id INTEGER, handling TEXT NOT NULL, detaljer TEXT);
+      INSERT INTO avdelinger(id, navn) VALUES (1, 'A'); INSERT INTO brukere(id, epj_id, avd_id) VALUES (7, '0100236', 1);
+      INSERT INTO logg(at, bruker_id, handling) VALUES (1, 7, 'reservert');`);
+    old.close();
+    const d2 = openDb(f);
+    assert.equal(d2.prepare('SELECT epj_id FROM logg').get().epj_id, '0100236');
+    d2.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('overta, legge tilbake og én reservasjon per person', async () => {
   const olaCur = (await ola('POST', '/api/next', {})).data.bruker;
   const r = await kari('POST', `/api/brukere/${olaCur.id}/claim`, { force: true });
@@ -160,6 +232,184 @@ test('passordbytte og deaktivering', async () => {
   assert.equal((await admin('PATCH', `/api/users/${me.id}`, { role: 'leser' })).status, 409);
 });
 
+test('innlogging med engangslenke', async () => {
+  const users = (await admin('GET', '/api/users')).data.users;
+  const kariU = users.find((u) => u.username === 'kari');
+  const olaU = users.find((u) => u.username === 'ola'); // deaktivert i forrige test
+  // bare koordinator kan lage lenker
+  assert.equal((await anon('POST', `/api/users/${kariU.id}/login-link`, {})).status, 401);
+  assert.equal((await kari('POST', `/api/users/${kariU.id}/login-link`, {})).status, 403);
+  assert.equal((await admin('POST', `/api/users/${olaU.id}/login-link`, {})).status, 409); // deaktivert
+  assert.equal((await admin('POST', '/api/users/99999/login-link', {})).status, 404);
+
+  const l1 = (await admin('POST', `/api/users/${kariU.id}/login-link`, {})).data;
+  assert.ok(l1.token.length >= 20);
+  assert.ok(l1.expires_at - Date.now() > 23 * 3600e3 && l1.expires_at - Date.now() <= 24 * 3600e3);
+  // tokenet lagres ikke i klartekst
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM login_tokens WHERE token = ?').get(l1.token).n, 0);
+
+  // ny lenke erstatter den forrige
+  const l2 = (await admin('POST', `/api/users/${kariU.id}/login-link`, {})).data;
+  const dev = client();
+  assert.equal((await dev('POST', '/api/login-link', { token: l1.token })).status, 401);
+
+  // gyldig lenke logger inn, og virker bare én gang
+  const ok = await dev('POST', '/api/login-link', { token: l2.token });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.username, 'kari');
+  assert.equal((await dev('GET', '/api/state')).status, 200);
+  assert.equal((await client()('POST', '/api/login-link', { token: l2.token })).status, 401);
+
+  // ugyldig, tom og feiltyper avvises
+  for (const token of ['', 'kort', 123, null, 'x'.repeat(40)]) {
+    assert.equal((await client()('POST', '/api/login-link', { token })).status, 401);
+  }
+
+  // utløpt lenke
+  const l3 = (await admin('POST', `/api/users/${kariU.id}/login-link`, {})).data;
+  db.prepare('UPDATE login_tokens SET expires_at = ?').run(Date.now() - 1000);
+  assert.equal((await client()('POST', '/api/login-link', { token: l3.token })).status, 401);
+
+  // deaktivering og passordbytte rydder ubrukte lenker
+  const l4 = (await admin('POST', `/api/users/${kariU.id}/login-link`, {})).data;
+  assert.equal((await admin('PATCH', `/api/users/${kariU.id}`, { password: 'nyttkari123' })).status, 200);
+  assert.equal((await client()('POST', '/api/login-link', { token: l4.token })).status, 401);
+  const l5 = (await admin('POST', `/api/users/${kariU.id}/login-link`, {})).data;
+  assert.equal((await admin('PATCH', `/api/users/${kariU.id}`, { active: false })).status, 200);
+  assert.equal((await client()('POST', '/api/login-link', { token: l5.token })).status, 401);
+  assert.equal((await admin('PATCH', `/api/users/${kariU.id}`, { active: true })).status, 200);
+
+  // CSRF-vern gjelder også her
+  const r = await fetch(base + '/api/login-link', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{}' });
+  assert.equal(r.status, 403);
+  // lenke-lagring er med i loggen
+  assert.ok(db.prepare(`SELECT COUNT(*) n FROM logg WHERE handling = 'innloggingslenke laget'`).get().n >= 4);
+});
+
+test('for mange feil lenkeforsøk blokkeres', async () => {
+  const c = client();
+  let last;
+  for (let i = 0; i < 12; i++) last = await c('POST', '/api/login-link', { token: 'y'.repeat(30) + i });
+  assert.equal(last.status, 429);
+});
+
+test('sikkerhetskopi: kun koordinator, gyldig SQLite uten økter', async () => {
+  assert.equal((await anon('GET', '/api/backup')).status, 401);
+  assert.equal((await tv('GET', '/api/backup')).status, 403);
+  const l = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'koord', password: 'hemmelig123' }) });
+  const cookie = l.headers.get('set-cookie').split(';')[0];
+  const r = await fetch(base + '/api/backup', { headers: { cookie } });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /epj-migrering-backup-\d{4}-\d{2}-\d{2}\.sqlite/);
+  const buf = Buffer.from(await r.arrayBuffer());
+  assert.equal(buf.subarray(0, 15).toString(), 'SQLite format 3');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'bk-test-')); const f = join(dir, 'b.sqlite'); writeFileSync(f, buf);
+  const copy = new DatabaseSync(f);
+  assert.ok(copy.prepare('SELECT COUNT(*) n FROM users').get().n >= 3);
+  assert.ok(copy.prepare('SELECT COUNT(*) n FROM brukere').get().n > 0);
+  assert.equal(copy.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
+  assert.equal(copy.prepare('SELECT COUNT(*) n FROM login_tokens').get().n, 0);
+  copy.close(); rmSync(dir, { recursive: true, force: true });
+  assert.ok(db.prepare(`SELECT COUNT(*) n FROM logg WHERE handling = 'sikkerhetskopi lastet ned'`).get().n >= 1);
+});
+
+test('infoskjerm: uten innlogging, anonymiserte data, egen lenke per skjerm', async () => {
+  // bare koordinator administrerer skjermene
+  assert.equal((await anon('GET', '/api/screens')).status, 401);
+  assert.equal((await tv('POST', '/api/screens', { name: 'X' })).status, 403);
+  assert.equal((await tv('GET', '/api/screens')).status, 403);
+  assert.deepEqual((await admin('GET', '/api/screens')).data.screens, []);
+  assert.equal((await admin('POST', '/api/screens', { name: '  ' })).status, 400);
+  // før noen lenke finnes, gir ingenting tilgang
+  assert.equal((await anon('GET', '/api/screen/' + 'a'.repeat(43))).status, 404);
+
+  const a = (await admin('POST', '/api/screens', { name: 'Resepsjon' })).data.screen;
+  const b = (await admin('POST', '/api/screens', { name: 'Kantina' })).data.screen;
+  assert.ok(a.token.length >= 40 && b.token.length >= 40 && a.token !== b.token);
+  assert.equal(a.online, false);
+  assert.equal((await admin('PATCH', `/api/screens/${b.id}`, { name: 'Kantine' })).data.screen.name, 'Kantine');
+
+  // åpen uten innlogging, men uten sensitive felt
+  const bruker = (await admin('GET', '/api/state')).data.brukere[0];
+  assert.equal((await admin('PATCH', `/api/brukere/${bruker.id}`, { notat: 'HEMMELIG-NOTAT-123' })).status, 200);
+  const r = await fetch(base + '/api/screen/' + a.token);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  const raw = await r.text();
+  const d = JSON.parse(raw);
+  assert.ok(d.brukere.length > 0);
+  for (const x of d.brukere) assert.deepEqual(Object.keys(x).sort(), ['avd', 'claimBy', 'claimUntil', 'doneAt', 'doneBy', 'id', 'status']);
+  assert.ok(!raw.includes('HEMMELIG-NOTAT-123') && !raw.includes(bruker.epjId));
+  assert.ok(!raw.includes('hemmelig123') && !('me' in d));
+  assert.ok(d.users.some((u) => u.name === 'KN'), JSON.stringify(d.users)); // «Kari Nordmann» → «KN»
+  assert.ok(!d.users.some((u) => u.name.includes('Nordmann')));
+
+  // live-strøm: gir bare anonymiserte hendelser
+  const ac = new AbortController();
+  const sr = await fetch(base + '/api/screen/' + a.token + '/events', { signal: ac.signal });
+  assert.equal(sr.status, 200);
+  const reader = sr.body.getReader(); const dec = new TextDecoder();
+  let seen = '';
+  const pump = (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; seen += dec.decode(value); } } catch { /* abort */ } })();
+  const waitFor = async (fn) => { for (let i = 0; i < 60; i++) { if (await fn()) return true; await new Promise((r2) => setTimeout(r2, 50)); } return false; };
+  const get = async (id) => (await admin('GET', '/api/screens')).data.screens.find((x) => x.id === id);
+  assert.ok(await waitFor(async () => (await get(a.id)).online));
+  assert.equal((await get(b.id)).online, false); // hver skjerm for seg
+  { const sa = await get(a.id); assert.equal(sa.conns.length, 1); assert.ok(sa.conns[0].ip && sa.conns[0].device && sa.conns[0].since); }
+  assert.equal((await admin('PATCH', `/api/brukere/${bruker.id}`, { notat: 'ANNET-HEMMELIG-456' })).status, 200);
+  assert.ok(await waitFor(async () => seen.includes('"t":"rows"')), seen);
+  assert.ok(seen.includes('"t":"hello"'));
+  assert.ok(!seen.includes('ANNET-HEMMELIG-456') && !seen.includes(bruker.epjId) && !seen.includes('notat'));
+
+  // last inn på nytt: kun for koordinator, treffer riktig skjerm
+  assert.equal((await tv('POST', `/api/screens/${a.id}/refresh`, {})).status, 403);
+  assert.equal((await admin('POST', `/api/screens/${b.id}/refresh`, {})).data.sent, 0);
+  assert.equal((await admin('POST', `/api/screens/${a.id}/refresh`, {})).data.sent, 1);
+  assert.ok(await waitFor(async () => seen.includes('"t":"refresh"')), seen);
+
+  // ny lenke for én skjerm: gammel dør og strømmen avsluttes, den andre skjermen er urørt
+  const a2 = (await admin('POST', `/api/screens/${a.id}/rotate`, {})).data.screen;
+  assert.notEqual(a.token, a2.token);
+  await Promise.race([pump, new Promise((r2) => setTimeout(r2, 1000))]);
+  assert.equal((await fetch(base + '/api/screen/' + a.token)).status, 404);
+  assert.equal((await fetch(base + '/api/screen/' + a2.token)).status, 200);
+  assert.equal((await fetch(base + '/api/screen/' + b.token)).status, 200);
+  ac.abort();
+
+  // slett én skjerm: kun den slutter å virke
+  assert.equal((await admin('DELETE', `/api/screens/${b.id}`)).status, 200);
+  assert.equal((await fetch(base + '/api/screen/' + b.token)).status, 404);
+  assert.equal((await fetch(base + '/api/screen/' + a2.token)).status, 200);
+  assert.equal((await admin('DELETE', `/api/screens/${b.id}`)).status, 404);
+
+  // IP-begrensning: ugyldig input avvises, feil IP får samme 404 som feil lenke, riktig IP slipper inn
+  assert.equal((await admin('PATCH', `/api/screens/${a.id}`, { allow: 'ikke-en-ip' })).status, 400);
+  assert.equal((await admin('PATCH', `/api/screens/${a.id}`, { allow: '10.0.0.0/33' })).status, 400);
+  assert.equal((await tv('PATCH', `/api/screens/${a.id}`, { allow: '10.0.0.1' })).status, 403);
+  assert.deepEqual((await admin('PATCH', `/api/screens/${a.id}`, { allow: '10.9.9.9, 192.168.2.0/24' })).data.screen.allow, ['10.9.9.9', '192.168.2.0/24']);
+  assert.equal((await fetch(base + '/api/screen/' + a2.token)).status, 404);
+  assert.deepEqual((await admin('PATCH', `/api/screens/${a.id}`, { allow: '127.0.0.1, ::1' })).data.screen.allow, ['127.0.0.1', '::1']);
+  assert.equal((await fetch(base + '/api/screen/' + a2.token)).status, 200);
+  assert.deepEqual((await admin('PATCH', `/api/screens/${a.id}`, { allow: '' })).data.screen.allow, []);
+  assert.equal((await fetch(base + '/api/screen/' + a2.token)).status, 200);
+
+  // lenkene følger ikke med i sikkerhetskopien
+  const l = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'koord', password: 'hemmelig123' }) });
+  const bk = await fetch(base + '/api/backup', { headers: { cookie: l.headers.get('set-cookie').split(';')[0] } });
+  assert.ok(!Buffer.from(await bk.arrayBuffer()).includes(Buffer.from(a2.token)));
+  assert.equal((await admin('DELETE', `/api/screens/${a.id}`)).status, 200);
+  assert.deepEqual((await admin('GET', '/api/screens')).data.screens, []);
+});
+
+test('skjermlenke: gjetting blokkeres etter for mange feil', async () => {
+  let last;
+  for (let i = 0; i < 12; i++) last = await fetch(base + '/api/screen/' + 'z'.repeat(30) + i);
+  assert.equal(last.status, 429);
+});
+
 test('sletting krever bekreftelse', async () => {
   assert.equal((await admin('POST', '/api/wipe', {})).status, 400);
   assert.equal((await admin('POST', '/api/wipe', { confirm: 'SLETT' })).data.deleted, 4);
@@ -169,4 +419,107 @@ test('sletting krever bekreftelse', async () => {
 test('utlogging', async () => {
   assert.equal((await kari('POST', '/api/logout', {})).status, 200);
   assert.equal((await kari('GET', '/api/state')).status, 401);
+});
+
+test('admin ser hvem som er online', async () => {
+  const find = async (username) => (await admin('GET', '/api/users')).data.users.find((u) => u.username === username);
+  const wait = async (want) => { for (let i = 0; i < 40; i++) { if ((await find('tv')).online === want) return; await new Promise((r) => setTimeout(r, 50)); } };
+  assert.equal((await find('tv')).online, false);
+  const ac = new AbortController();
+  const es = await fetch(base + '/api/events', { headers: { cookie: tv.cookie() }, signal: ac.signal });
+  assert.equal(es.status, 200);
+  await wait(true);
+  assert.equal((await find('tv')).online, true);
+  { const cn = (await find('tv')).conns; assert.equal(cn.length, 1); assert.ok(cn[0].ip && cn[0].device && cn[0].since); }
+  assert.equal((await find('kari')).online, false);
+  ac.abort();
+  await wait(false);
+  assert.equal((await find('tv')).online, false);
+});
+
+test('sikkerhetshoder settes på alle svar', async () => {
+  for (const path of ['/', '/api/state']) {
+    const r = await fetch(base + path);
+    assert.match(r.headers.get('content-security-policy'), /script-src 'self'/);
+    assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('x-frame-options'), 'DENY');
+    assert.equal(r.headers.get('strict-transport-security'), null); // kun bak HTTPS
+  }
+});
+
+test('ALLOW_IPS: hele appen er stengt for andre IP-er', async () => {
+  const run = async (allowIps) => {
+    const app = createApp(openDb(':memory:'), { allowIps });
+    const srv = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+    try {
+      const b = `http://127.0.0.1:${srv.address().port}`;
+      return [(await fetch(b + '/')).status, (await fetch(b + '/api/state')).status, (await fetch(b + '/app.js')).status];
+    } finally { srv.closeAllConnections?.(); srv.close(); app.close(); }
+  };
+  assert.deepEqual(await run('10.1.2.3, 192.168.0.0/16'), [404, 404, 404]);
+  const ok = await run('127.0.0.1, ::1');
+  assert.equal(ok[0], 200); assert.equal(ok[2], 200); assert.equal(ok[1], 401);
+  assert.deepEqual((await run('')).slice(0, 1), [200]);
+  assert.throws(() => createApp(openDb(':memory:'), { allowIps: 'tull' }), /gyldig IP/);
+});
+
+test('helsesjekk, ingen mellomlagring av API, tåler ugyldig cookie', async () => {
+  const h = await fetch(base + '/healthz');
+  assert.equal(h.status, 200); assert.equal(await h.text(), 'ok');
+  const r = await fetch(base + '/api/me', { headers: { cookie: 'epjmig_sid=%E0%A4%A' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal((await fetch(base + '/api/state')).headers.get('cache-control'), 'no-store');
+  // helsesjekken virker selv om ALLOW_IPS er satt (kommer fra serveren selv)
+  const app = createApp(openDb(':memory:'), { allowIps: '10.1.2.3' });
+  const srv = await new Promise((rs) => { const x = app.listen(0, '127.0.0.1', () => rs(x)); });
+  try { assert.equal((await fetch(`http://127.0.0.1:${srv.address().port}/healthz`)).status, 200); }
+  finally { srv.closeAllConnections?.(); srv.close(); app.close(); }
+});
+
+test('DATA_KEY: notater krypteres i databasen, og feil nøkkel stopper oppstart', async () => {
+  const key = Buffer.alloc(32, 7).toString('base64');
+  const db2 = openDb(':memory:');
+  const run = async (opts, fn) => {
+    const app = createApp(db2, opts);
+    const srv = await new Promise((rs) => { const x = app.listen(0, '127.0.0.1', () => rs(x)); });
+    try { return await fn(`http://127.0.0.1:${srv.address().port}`); } finally { srv.closeAllConnections?.(); srv.close(); app.close(); }
+  };
+  const mk = (b) => { let ck = ''; return async (m, p, body) => {
+    const r = await fetch(b + p, { method: m, headers: { 'content-type': 'application/json', ...(ck ? { cookie: ck } : {}) }, body: m === 'GET' ? undefined : JSON.stringify(body ?? {}) });
+    const sc = r.headers.get('set-cookie'); if (sc) ck = sc.split(';')[0];
+    return { status: r.status, data: await r.json().catch(() => null) };
+  }; };
+
+  // 1) uten nøkkel: klartekst. Så slås kryptering på, og eksisterende notat blir kryptert
+  let id;
+  await run({ dataKey: '' }, async (b) => {
+    const c = mk(b);
+    await c('POST', '/api/setup', { username: 'adm', name: 'Adm', password: 'passord123' });
+    await c('POST', '/api/import', { rows: [{ id: 'X-1', avd: 'A' }, { id: 'X-2', avd: 'A' }] });
+    id = (await c('GET', '/api/state')).data.brukere[0].id;
+    await c('POST', `/api/brukere/${id}/claim`, {});
+    assert.equal((await c('PATCH', `/api/brukere/${id}`, { notat: 'GAMMEL-KLARTEKST' })).status, 200);
+  });
+  assert.equal(db2.prepare('SELECT notat FROM brukere WHERE id = ?').get(id).notat, 'GAMMEL-KLARTEKST');
+
+  await run({ dataKey: key }, async (b) => {
+    const c = mk(b);
+    assert.equal((await c('POST', '/api/login', { username: 'adm', password: 'passord123' })).status, 200);
+    assert.equal((await c('GET', '/api/state')).data.brukere.find((x) => x.id === id).notat, 'GAMMEL-KLARTEKST');
+    const id2 = (await c('GET', '/api/state')).data.brukere.find((x) => x.id !== id).id;
+    await c('POST', `/api/brukere/${id2}/claim`, {});
+    assert.equal((await c('POST', `/api/brukere/${id2}/finish`, { status: 'avvik', notat: 'NYTT-HEMMELIG æøå' })).status, 200);
+    assert.equal((await c('GET', `/api/brukere/${id2}/logg`)).data.logg[0].detaljer.notat, 'NYTT-HEMMELIG æøå');
+    assert.match((await (await fetch(b + '/api/export.csv', { headers: {} })).text()), /./); // krever innlogging, bare at den svarer
+  });
+  const raw = db2.prepare("SELECT group_concat(notat) n FROM brukere").get().n + db2.prepare("SELECT group_concat(detaljer) d FROM logg").get().d;
+  assert.ok(raw.includes('enc:v1:'));
+  assert.ok(!raw.includes('GAMMEL-KLARTEKST') && !raw.includes('NYTT-HEMMELIG'), 'klartekst i databasen');
+
+  // 2) feil eller manglende nøkkel nekter oppstart
+  assert.throws(() => createApp(db2, { dataKey: Buffer.alloc(32, 9).toString('base64') }), /passer ikke/);
+  assert.throws(() => createApp(db2, { dataKey: '' }), /ikke satt/);
+  assert.throws(() => createApp(openDb(':memory:'), { dataKey: 'for-kort' }), /32 byte/);
 });

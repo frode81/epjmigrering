@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "express": "^5.2.1",
-    "xlsx": "^0.18.5"
+    "qrcode-generator": "^2.0.4",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

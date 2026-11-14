@@ -7,6 +7,7 @@ const N = 16384, R = 8, P = 1;
 
 export const ROLES = ['admin', 'medarbeider', 'leser'];
 export const SESSION_MS = 14 * 24 * 3600e3;
+export const LOGIN_LINK_MS = 24 * 3600e3;
 export const COOKIE = 'epjmig_sid';
 
 export async function hashPassword(pw) {
@@ -47,7 +48,9 @@ export function parseCookies(header) {
     const i = part.indexOf('=');
     if (i < 0) continue;
     const k = part.slice(0, i).trim();
-    if (k) out[k] = decodeURIComponent(part.slice(i + 1).trim());
+    if (!k) continue;
+    const raw = part.slice(i + 1).trim();
+    try { out[k] = decodeURIComponent(raw); } catch { out[k] = raw; } // ugyldig %-koding skal ikke gi 500
   }
   return out;
 }
@@ -62,7 +65,14 @@ export class LoginLimiter {
     if (Date.now() > e.until) { this.m.delete(this.key(ip, user)); return false; }
     return e.n >= this.max;
   }
+  /** Rydd utløpte oppføringer og hold minnebruken begrenset, selv om noen prøver tusenvis av ulike brukernavn. */
+  sweep() {
+    const now = Date.now();
+    for (const [k, e] of this.m) if (now > e.until) this.m.delete(k);
+    while (this.m.size > 20000) this.m.delete(this.m.keys().next().value);
+  }
   fail(ip, user) {
+    if (this.m.size > 10000) this.sweep();
     const k = this.key(ip, user);
     const e = this.m.get(k);
     if (!e || Date.now() > e.until) this.m.set(k, { n: 1, until: Date.now() + this.windowMs });

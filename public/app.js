@@ -56,7 +56,7 @@ const S = {
   config:null, configLoaded:false, avdelinger:{}, data:new Map(), ver:0,
   names:{}, skew:0,
   cur: ls.get('cur'), edit:null, busy:false,
-  view:null, avdFilter: String(ls.get('avdFilter','*')), sheet:null, noteOpen:false, celebrate:null, search:'',
+  view:null, avdFilter: String(ls.get('avdFilter','*')), sheet:null, noteOpen:false, celebrate:null, search:'', avdQ:'',
   sortAvd: ls.get('sortAvd','navn'),
   logQ:{epj:'',user:'',alle:false}, doneQ:{epj:'',status:'',user:''}, doneSide:1, myLog:undefined, myQ:'', mySide:1, myPg:null, logRows:undefined, logSide:1, logPg:null, logBusy:false, myLogBusy:false, admTab: ls.get('admTab','import'), dashMode: ls.get('dashMode','total'), dashDay: 0, screen:null, screenErr:'', adminScreens:undefined,
   stale:false, lastSnap:0, es:null,
@@ -831,7 +831,7 @@ function migView(){
   }
   return `<div class="mig" data-key="v-migrer">
     <div class="appbar">
-      <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
+      <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
     </div>
     <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
@@ -870,9 +870,24 @@ function curView(d, t){
 function sheetView(all, t){
   if (S.sheet==='avd'){
     const opt = (k, nm, list) => { const c = counts(list, t); return `<button class="opt" data-act="pickAvd" data-avd="${esc(k)}"><div class="grow"><div class="nm">${esc(nm)}</div><div class="sm">${fmt(c.ny)} gjenstår · ${fmt(c.ferdig+c.avvik)} av ${fmt(c.total)} behandlet</div>${segBar(c)}</div>${S.avdFilter===k?IC2.tick:'<span style="width:22px"></span>'}</button>`; };
+    const q = S.avdQ.trim().toLowerCase();
+    const all_ = avdKeys();
+    let keys = all_;
+    if (q){
+      if (/[%*]/.test(q)){ // wildcard: % eller * = hvilke som helst tegn; hele navnet må passe mønsteret
+        const re = new RegExp('^' + q.split(/[%*]+/).map(x=>x.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('.*') + '$', 'i');
+        keys = all_.filter(k=>re.test(avdName(k)) || re.test(String(k)));
+      } else {
+        const exact = all_.filter(k=>avdName(k).toLowerCase()===q || String(k).toLowerCase()===q);
+        const words = q.split(/\s+/).filter(Boolean);
+        const hit = (n, w) => /^\d+$/.test(w) ? new RegExp('(?<!\\d)'+w+'(?!\\d)').test(n) : n.includes(w); // tall matcher hele tall: "1" treffer ikke "10"
+        keys = exact.length ? exact : all_.filter(k=>{ const n=avdName(k).toLowerCase(); return words.every(w=>hit(n,w)) || String(k).toLowerCase()===q; });
+      }
+    }
     return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-avd"><div class="sheet" data-act="noop"><div class="grab"></div>
       <div class="sheet-h"><h3>Velg avdeling</h3><button class="btn sm ghost" data-act="closeSheet">Lukk</button></div>
-      <div class="sheet-b">${opt('*','Alle avdelinger',all)}${avdKeys().map(k=>opt(k, avdName(k), all.filter(r=>r._avd===k))).join('')}</div></div></div>`;
+      <div class="searchbox">${IC.search}<input class="input" id="avdIn" data-in="avdq" placeholder="Søk etter avdeling (% eller * som wildcard)" value="${esc(S.avdQ)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="font-family:inherit;font-size:16px"></div>
+      <div class="sheet-b">${opt('*','Alle avdelinger',all)}${keys.map(k=>opt(k, avdName(k), all.filter(r=>r._avd===k))).join('')}${q && !keys.length ? '<p class="note-sm" style="padding:8px 10px">Ingen avdelinger med dette navnet.</p>' : ''}</div></div></div>`;
   }
   if (S.sheet==='search'){
     const q = S.search.trim().toLowerCase();
@@ -1588,7 +1603,7 @@ const ACT = {
   history: ()=>{ S.sheet=null; render(); if (S.cur!=null) showHistory(S.cur); },
   copy: ()=>{ const d=getCur(); S.sheet=null; render(); if (d) copyId(String(d.epjId)); },
   noteOpen: ()=>{ S.sheet=null; S.noteOpen=true; render(); setTimeout(()=>{ const ta=$('#noteTa'); if(ta){ ta.focus(); ta.scrollIntoView({block:'center',behavior:'smooth'}); } },60); },
-  avdSheet: ()=>{ S.sheet='avd'; render(); },
+  avdSheet: ()=>{ S.sheet='avd'; S.avdQ=''; render(); if (matchMedia('(pointer:fine)').matches) setTimeout(()=>$('#avdIn')?.focus(),80); },
   pickAvd: t=>{ S.avdFilter=t.dataset.avd; ls.set('avdFilter',S.avdFilter); S.sheet=null; haptic(); render(); },
   search: ()=>{ S.sheet='search'; S.search=''; render(); setTimeout(()=>$('#searchIn')?.focus(),80); },
   open: t=>{ const id=+t.dataset.open; S.sheet=null; render(); openFromSearch(id); },
@@ -1687,6 +1702,7 @@ const ACT = {
 const INP = {
   note: t=>noteInput(t.value),
   search: t=>{ S.search=t.value; render(); },
+  avdq: t=>{ S.avdQ=t.value; render(); },
   title: t=>{ S.titleDraft = t.value; },
   ck: ()=>{ S._ckDraft = readCkInputs(); S.config = {...S.config, sjekkliste:S._ckDraft}; }
 };
@@ -1718,7 +1734,7 @@ document.addEventListener('click', e=>{
 document.addEventListener('submit', e=>{ const f=e.target; if (f.dataset && FORM[f.dataset.form]){ e.preventDefault(); FORM[f.dataset.form](f); } });
 document.addEventListener('input', e=>{ const t=e.target; if (t.dataset && INP[t.dataset.in]) INP[t.dataset.in](t); });
 document.addEventListener('change', e=>{ const t=e.target; if (t.dataset && CHG[t.dataset.chg]) CHG[t.dataset.chg](t); });
-document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && e.target.id==='searchIn'){ e.target.blur(); } });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
 document.addEventListener('dragover', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
 document.addEventListener('dragleave', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d) d.classList.remove('over'); });
 document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); handleFile(e.dataTransfer.files[0]); } });

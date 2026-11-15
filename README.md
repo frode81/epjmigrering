@@ -94,7 +94,7 @@ flowchart LR
 | Kryptering | `server/vault.js` | Notater og loggdetaljer krypteres med AES-256-GCM (`DATA_KEY`) |
 | Database | `server/db.js` / `server/d1.js` | Samme grensesnitt mot SQLite og D1 |
 | Sanntid | `server/hub.js` | Server-Sent Events til alle åpne skjermer og brukere |
-| Skjema | `migrations/0001_init.sql` | Felles databaseskjema for begge driftsformer |
+| Skjema | `migrations/*.sql` | Felles databaseskjema for begge driftsformer. Filene kjøres i navnerekkefølge, hver bare én gang |
 | Klient | `public/app.js`, `public/styles.css` | Hele brukergrensesnittet, uten byggesteg for Docker |
 
 Datamodellen består av fem hovedtabeller. Hver bruker i importlisten får én rad i `brukere`,
@@ -226,7 +226,7 @@ Samme app kjører på Workers. Forskjellene er bare *hvor* databasen, live-forbi
 | | Docker / Node | Cloudflare |
 |---|---|---|
 | Database | SQLite-fil (`DB_FILE`) | D1 (binding `DB`) |
-| Skjema | `migrations/0001_init.sql` kjøres ved oppstart | `migrations/0001_init.sql` med `wrangler d1 migrations apply` |
+| Skjema | Alle filer i `migrations/` kjøres ved oppstart, i navnerekkefølge, hver bare én gang (føres i tabellen `schema_migrations`) | Alle filer i `migrations/` med `wrangler d1 migrations apply` |
 | Live-oppdateringer (SSE) | i prosessen | Durable Object `Hub` (binding `HUB`) |
 | Statiske filer | `public/` + `node_modules` | `dist/public` (bygges med `npm run build`) |
 | Klientens IP | socket (+ `TRUST_PROXY`) | `CF-Connecting-IP` (`TRUST_PROXY` brukes ikke) |
@@ -260,7 +260,7 @@ med `DATA_KEY=…` og `COOKIE_SECURE=0` (lokal utvikling går over http).
 - Åpne live-forbindelser holdes av én Durable Object, som regnes som aktiv så lenge noen har appen
   åpen. For et lite team er det ubetydelig, men det er ikke gratis hele døgnet.
 - D1 har ingen transaksjoner på tvers av setninger. Appen bruker derfor enkeltsetninger og
-  «compare-and-set», slik at to medarbeidere aldri får samme bruker (testet med samtidige kall).
+  «compare-and-set», slik at to medarbeidere aldri får samme bruker. Testen med samtidige kall kjører mot SQLite; testene kjører ikke mot D1 ennå.
 - `/healthz` finnes ikke på Workers. Feil oppsett (feil `DATA_KEY`, ugyldig `ALLOW_IPS` eller
   migreringer som ikke er kjørt) gir 503 med forklaringen i Workers-loggen, ikke i svaret.
 - Sikkerhetskopi: «Last ned sikkerhetskopi» i appen gir en `.sql`-fil (data, uten økter og
@@ -299,7 +299,7 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 | Rolle | Kan |
 |---|---|
 | **Koordinator** (`admin`) | Alt: importere, endre oppsett, administrere kontoer og skjermer, eksportere, sikkerhetskopiere, slette |
-| **Medarbeider** | Hente, reservere, krysse av, ferdigstille, registrere avvik, gjenåpne |
+| **Medarbeider** | Hente, reservere, krysse av, ferdigstille (bare brukere de selv har reservert), registrere avvik, gjenåpne (ikke brukere andre jobber med) |
 | **Kun lesing** (`leser`) | Se migrering og oversikt |
 
 Det må alltid finnes minst én aktiv koordinator. Serveren avviser endringer som ville fjernet den siste.
@@ -375,7 +375,7 @@ enheter som er godkjent for dette.
 - Sesjoner er tilfeldige 256-bit tokens i en `HttpOnly`, `SameSite=Lax` cookie (med `COOKIE_SECURE=1` også `Secure`, og cookien heter da `__Host-epjmig_sid`, som nettleseren bare godtar fra nøyaktig dette nettstedet; ved bytte til HTTPS må alle logge inn på nytt). Bare **SHA-256 av tokenet** lagres i databasen. De varer 14 dager med glidende utløp, og et nytt token utstedes ved hver innlogging.
 - Deaktivering eller nytt passord logger kontoen ut på alle enheter umiddelbart og avslutter åpne live-forbindelser. Når du bytter eget passord, logges de andre enhetene ut.
 - **Engangslenke/QR for innlogging:** 256-bit token, virker én gang, utløper etter 24 timer, erstattes av en ny lenke og slettes ved deaktivering eller nytt passord. Tokenet ligger i URL-fragmentet (`#inn=…`) som aldri sendes til serveren, fjernes fra adressefeltet med en gang, og bare SHA-256 av det lagres. QR-koden lages i nettleseren.
-- Rate-limiting i minnet: maks 10 feil per IP og brukernavn per 15 minutter for innlogging, innloggingslenker, bytte av passord og skjermlenker. Tabellen har en øvre grense, så den ikke kan fylle minnet.
+- Rate-limiting i minnet: maks 10 feil per IP og brukernavn per 15 minutter for innlogging, innloggingslenker, bytte av passord og skjermlenker. Tabellen har en øvre grense på 20 000 rader; når den er full, avvises forsøk fra nye kombinasjoner av IP og brukernavn (fail closed) til utløpte rader er ryddet bort, mens kjente kombinasjoner fortsatt telles.
 
 ### Kryptering av notater
 Sett `DATA_KEY` (eller `DATA_KEY_FILE`) så krypteres **notater, historikkdetaljer og skjermlenkene** i databasen med

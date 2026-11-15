@@ -1,7 +1,6 @@
 // Cloudflare D1-adapter med samme asynkrone grensesnitt som SQLite-adapteret (db.js).
 // D1 har ingen interaktive transaksjoner: atomiske endringer gjøres med batch() eller som én enkelt SQL-setning.
-const param = (v) => (v === undefined || (typeof v === 'number' && !Number.isFinite(v)) ? null : typeof v === 'boolean' ? +v : v);
-const returnsRows = (sql) => /^\s*(SELECT|WITH|PRAGMA)\b/i.test(sql) || /\bRETURNING\b/i.test(sql);
+import { param, returnsRows } from './sql.js';
 
 const sqlValue = (v) => {
   if (v === null || v === undefined) return 'NULL';

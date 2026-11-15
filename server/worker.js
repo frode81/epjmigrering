@@ -17,10 +17,11 @@ export class Hub extends DurableObject {
   fetch(req) {
     const q = new URL(req.url).searchParams;
     const num = (k) => (q.has(k) ? Number(q.get(k)) : null);
-    return this.core.connect({ uid: num('uid'), screen: q.get('screen') === '1', sid: num('sid'), ip: q.get('ip') || '', device: q.get('device') || undefined });
+    return this.core.connect({ uid: num('uid'), screen: q.get('screen') === '1', sid: num('sid'), ip: q.get('ip') || '', device: q.get('device') || undefined, sess: q.get('sess') || null, until: num('until') });
   }
   broadcast(msg) { this.core.broadcast(msg); }
-  kick(uid) { this.core.kick(uid); }
+  kick(uid, except) { this.core.kick(uid, except ?? null); }
+  kickSession(sess) { this.core.kickSession(sess); }
   me(uid) { this.core.me(uid); }
   closeScreens(sid) { this.core.closeScreens(sid); }
   refresh(sid) { return this.core.refresh(sid); }
@@ -33,15 +34,18 @@ function hubClient(env) {
   const stub = () => env.HUB.get(env.HUB.idFromName('main'));
   const safe = (fallback, fn) => async (...a) => { try { return await fn(stub(), ...a); } catch (e) { console.error('hub:', e); return fallback; } };
   return {
-    connect: ({ uid, screen, sid, ip, device }) => {
+    connect: ({ uid, screen, sid, ip, device, sess, until }) => {
       const q = new URLSearchParams({ ip: ip || '', device: device || '' });
       if (uid != null) q.set('uid', uid);
       if (screen) q.set('screen', '1');
       if (sid != null) q.set('sid', sid);
+      if (sess != null) q.set('sess', sess); // hash av økten, ikke selve tokenet
+      if (until != null) q.set('until', until);
       return stub().fetch('https://hub/connect?' + q);
     },
     broadcast: safe(undefined, (s, m) => s.broadcast(m)),
-    kick: safe(undefined, (s, uid) => s.kick(uid)),
+    kick: safe(undefined, (s, uid, except) => s.kick(uid, except)),
+    kickSession: safe(undefined, (s, sess) => s.kickSession(sess)),
     me: safe(undefined, (s, uid) => s.me(uid)),
     closeScreens: safe(undefined, (s, sid) => s.closeScreens(sid)),
     refresh: safe(0, (s, sid) => s.refresh(sid)),
@@ -51,15 +55,22 @@ function hubClient(env) {
 }
 
 let appPromise = null;
-const getApp = (env) => (appPromise ||= createApp(d1Db(env.DB), {
-  hub: hubClient(env),
-  assets: (req) => env.ASSETS.fetch(req),
-  socketIp: (c) => c.req.header('cf-connecting-ip') ?? '', // satt av Cloudflare, kan ikke forfalskes av klienten
-  dataKey: env.DATA_KEY,
-  secureCookie: env.COOKIE_SECURE !== '0',
-  allowIps: env.ALLOW_IPS,
-  tz: env.TZ || 'Europe/Oslo',
-})).catch((e) => { appPromise = null; throw e; });
+const getApp = (env) => {
+  if (!appPromise) {
+    // Uten DATA_KEY lagres notater og skjermlenker i klartekst. Oppstarten stoppes ikke, men det skal synes i Workers-loggen.
+    if (!env.DATA_KEY) console.warn('DATA_KEY mangler: notater og skjermlenker lagres i klartekst. Legg inn nøkkelen med «npx wrangler secret put DATA_KEY».');
+    appPromise = createApp(d1Db(env.DB), {
+      hub: hubClient(env),
+      assets: (req) => env.ASSETS.fetch(req),
+      socketIp: (c) => c.req.header('cf-connecting-ip') ?? '', // satt av Cloudflare, kan ikke forfalskes av klienten
+      dataKey: env.DATA_KEY,
+      secureCookie: env.COOKIE_SECURE !== '0',
+      allowIps: env.ALLOW_IPS,
+      tz: env.TZ || 'Europe/Oslo',
+    });
+  }
+  return appPromise.catch((e) => { appPromise = null; throw e; });
+};
 
 export default {
   async fetch(request, env, ctx) {

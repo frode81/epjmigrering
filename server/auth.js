@@ -61,17 +61,30 @@ export function parseCookies(header) {
  * så hverken IP-adresser eller brukernavn lagres i klartekst.
  */
 export class LoginLimiter {
-  constructor(db, max = 10, windowMs = 15 * 60e3) { this.db = db; this.max = max; this.windowMs = windowMs; }
+  constructor(db, max = 10, windowMs = 15 * 60e3, maxRows = 20000) { this.db = db; this.max = max; this.windowMs = windowMs; this.maxRows = maxRows; this.full = false; }
   key(ip, user) { return tokenHash(ip + '|' + String(user || '').toLowerCase()); }
   /** Teller et forsøk atomisk FØR det trege passordsjekket, slik at parallelle forsøk ikke slipper forbi grensen. Returnerer false når grensen er nådd. Kall ok() ved vellykket innlogging. */
   async take(ip, user) {
     const now = Date.now();
+    const key = this.key(ip, user);
+    // Tabellen har et tak: når den er full, får bare nøkler som allerede finnes telle videre. Nye nøkler avvises (fail closed),
+    // så en angriper med tilfeldige brukernavn ikke kan vokse tabellen i det uendelige. Flagget oppdateres ved opprydding.
+    const known = !!(await this.db.get('SELECT 1 FROM rate_limits WHERE key = ?', [key]));
+    if (this.full && !known) {
+      // Ryd utløpte rader før vi avviser en ny nøkkel, ellers kan tabellen stå full av utløpte rader og låse ute alle.
+      await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
+      this.full = (await this.db.get('SELECT COUNT(*) n FROM rate_limits')).n >= this.maxRows;
+      if (this.full) return false;
+    }
     const [r] = await this.db.all(
       `INSERT INTO rate_limits(key, n, until) VALUES (?, 1, ?)
        ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until < ? THEN 1 ELSE n + 1 END, until = CASE WHEN until < ? THEN excluded.until ELSE until END
        RETURNING n`,
-      [this.key(ip, user), now + this.windowMs, now, now]);
-    if (Math.random() < 0.02) await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
+      [key, now + this.windowMs, now, now]);
+    if (Math.random() < 0.02) {
+      await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
+      this.full = (await this.db.get('SELECT COUNT(*) n FROM rate_limits')).n >= this.maxRows;
+    }
     return r.n <= this.max;
   }
   async ok(ip, user) { await this.db.run('DELETE FROM rate_limits WHERE key = ?', [this.key(ip, user)]); }

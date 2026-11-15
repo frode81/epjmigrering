@@ -7,3 +7,6 @@ dist/
 .wrangler/
 .dev.vars
 nokkel.txt
+
+# Lokale nettleserprofiler og skjermbilder fra utprøving (ikke kode)
+/undefined/

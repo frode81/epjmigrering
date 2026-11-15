@@ -9,6 +9,7 @@ import { HttpError, bad, conflict } from './errors.js';
 import { parseAllow, ipAllowed, parseTrustProxy, clientIp } from './ip.js';
 import { openVault, parseKey } from './vault.js';
 import { deviceOf, screenRow, screenUsers } from './hub.js';
+import { batchChunked } from './sql.js';
 import {
   ROLES, SESSION_MS, LOGIN_LINK_MS, COOKIE, hashPassword, verifyPassword, validatePassword, validateUsername,
   newToken, tokenHash, parseCookies, LoginLimiter,
@@ -20,6 +21,26 @@ const MAX_BRUKERE = 50000;
 const MAX_BODY = 1024 * 1024;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const lcAscii = (s) => s.replace(/[A-Z]/g, (ch) => ch.toLowerCase()); // som SQLite sin COLLATE NOCASE: bare A–Z
+const CHECK_ID = /^[\w-]{1,40}$/; // gyldig ID for et sjekkpunkt
+
+/** Avkrysningene lagret på raden. Ødelagt JSON gir et tomt objekt. */
+function parseSjekk(r) {
+  try { return JSON.parse(r.sjekk || '{}'); } catch { return {}; }
+}
+/** Slå sammen innsendte avkrysninger med base. Bare gyldige sjekkpunkt-ID-er tas med, og verdiene blir true/false. */
+function cleanSjekk(input, base) {
+  const sjekk = { ...base };
+  if (input && typeof input === 'object') {
+    for (const [k, v] of Object.entries(input)) if (CHECK_ID.test(k)) sjekk[k] = !!v;
+  }
+  return sjekk;
+}
+/** Host-delen av en Origin-header, eller null hvis den ikke kan tolkes. */
+function originHost(origin) {
+  try { return new URL(origin).host; } catch { return null; }
+}
+/** Navn trimmes og kortes ned til 100 tegn. Tomt navn gir null. */
+const cleanName = (v) => String(v ?? '').trim().slice(0, 100) || null;
 
 /** Sett headere på et svar. Svar hentet med fetch() (statiske filer, Durable Object) har uforanderlige headere, så da lages en kopi. */
 function withHeaders(res, headers) {
@@ -73,10 +94,8 @@ export async function createApp(db, opts = {}) {
     [Date.now(), uid ?? null, bid ?? null, handling, detaljer == null ? null : vault.enc(JSON.stringify(detaljer)), bid ?? null]);
 
   function rowOut(r) {
-    let sjekk = {};
-    try { sjekk = JSON.parse(r.sjekk || '{}'); } catch { /* ignore */ }
     return {
-      id: r.id, epjId: r.epj_id, avd: r.avd_id, status: r.status, sjekk, notat: vault.dec(r.notat),
+      id: r.id, epjId: r.epj_id, avd: r.avd_id, status: r.status, sjekk: parseSjekk(r), notat: vault.dec(r.notat),
       claimBy: r.claim_by, claimUntil: r.claim_until, doneBy: r.done_by, doneAt: r.done_at, rad: r.rad,
     };
   }
@@ -85,6 +104,11 @@ export async function createApp(db, opts = {}) {
     const rows = [];
     for (const id of new Set(ids)) { const r = await getRow(id); rows.push(r ? rowOut(r) : { id, deleted: true }); }
     if (rows.length) await hub.broadcast({ t: 'rows', rows });
+  };
+  /** Alt klienten trenger for å vise tilstanden: oppsett, avdelinger, medarbeidere og alle brukere. */
+  const snapshot = async () => {
+    const [cfg, avd, users, brukere] = await Promise.all([config(), avdMap(), userNames(), db.all('SELECT * FROM brukere')]);
+    return { cfg, avd, users, brukere: brukere.map(rowOut) };
   };
 
   /* ---------------- middleware ---------------- */
@@ -96,9 +120,8 @@ export async function createApp(db, opts = {}) {
     if (m === 'GET' || m === 'HEAD') return next();
     if (!/^application\/json\b/i.test(c.req.header('content-type') || '')) throw new HttpError(415, 'Forventet JSON.', 'bad_request');
     const origin = c.req.header('origin');
-    if (origin) {
-      try { if (new URL(origin).host !== c.req.header('host')) throw 0; } catch { throw new HttpError(403, 'Ugyldig opprinnelse.', 'forbidden'); }
-    }
+    // Ugyldig Origin og Origin fra en annen vert avvises likt.
+    if (origin && originHost(origin) !== c.req.header('host')) throw new HttpError(403, 'Ugyldig opprinnelse.', 'forbidden');
     if (Number(c.req.header('content-length') || 0) > MAX_BODY) throw bad('Fila er for stor.');
     const buf = await c.req.arrayBuffer();
     if (buf.byteLength > MAX_BODY) throw bad('Fila er for stor.');
@@ -108,6 +131,12 @@ export async function createApp(db, opts = {}) {
     return next();
   });
   const bodyOf = (c) => c.get('body') || {};
+
+  // Med HTTPS brukes __Host--prefikset: nettleseren godtar da bare cookien hvis den er Secure, på Path=/ og uten Domain.
+  const cookieName = secureCookie ? '__Host-' + COOKIE : COOKIE;
+  const cookieAttrs = `Path=/; HttpOnly; SameSite=Lax${secureCookie ? '; Secure' : ''}`;
+  const setCookie = (c, tok) => c.header('Set-Cookie', `${cookieName}=${tok}; ${cookieAttrs}; Max-Age=${SESSION_MS / 1000}`, { append: true });
+  const clearCookie = (c) => c.header('Set-Cookie', `${cookieName}=; ${cookieAttrs}; Max-Age=0`, { append: true });
 
   // Sesjon
   app.use('/api/*', async (c, next) => {
@@ -126,11 +155,6 @@ export async function createApp(db, opts = {}) {
     return next();
   });
 
-  // Med HTTPS brukes __Host--prefikset: nettleseren godtar da bare cookien hvis den er Secure, på Path=/ og uten Domain.
-  const cookieName = secureCookie ? '__Host-' + COOKIE : COOKIE;
-  const cookieAttrs = `Path=/; HttpOnly; SameSite=Lax${secureCookie ? '; Secure' : ''}`;
-  const setCookie = (c, tok) => c.header('Set-Cookie', `${cookieName}=${tok}; ${cookieAttrs}; Max-Age=${SESSION_MS / 1000}`, { append: true });
-  const clearCookie = (c) => c.header('Set-Cookie', `${cookieName}=; ${cookieAttrs}; Max-Age=0`, { append: true });
   async function startSession(c, uid) {
     const tok = newToken(), now = Date.now();
     await db.batch([
@@ -152,13 +176,14 @@ export async function createApp(db, opts = {}) {
   // Første oppstart: opprett første koordinator (kun når det ikke finnes noen brukere).
   app.post('/api/setup', async (c) => {
     const { username, name, password } = bodyOf(c);
-    const err = validateUsername(username) || validatePassword(password) || (!String(name || '').trim() ? 'Skriv inn navn.' : null);
+    const navn = cleanName(name || '');
+    const err = validateUsername(username) || validatePassword(password) || (!navn ? 'Skriv inn navn.' : null);
     if (err) throw bad(err);
     const pw = await hashPassword(password);
     // Én enkelt setning, så to samtidige oppsett aldri begge lykkes.
     const r = await db.run(
       "INSERT INTO users(username, name, pw, role, active, created_at) SELECT ?, ?, ?, 'admin', 1, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
-      [username.trim(), String(name).trim().slice(0, 100), pw, Date.now()]);
+      [username.trim(), navn, pw, Date.now()]);
     if (!r.changes) throw new HttpError(403, 'Oppsettet er allerede gjort.', 'forbidden');
     const u = await db.get('SELECT * FROM users WHERE username = ?', [username.trim()]);
     await logEvent(u.id, null, 'oppsett');
@@ -199,7 +224,10 @@ export async function createApp(db, opts = {}) {
   });
 
   app.post('/api/logout', async (c) => {
-    if (c.get('sess')) await db.run('DELETE FROM sessions WHERE token = ?', [c.get('sess')]);
+    if (c.get('sess')) {
+      await db.run('DELETE FROM sessions WHERE token = ?', [c.get('sess')]);
+      await hub.kickSession(c.get('sess'));
+    }
     clearCookie(c);
     return c.json({ ok: true });
   });
@@ -216,21 +244,24 @@ export async function createApp(db, opts = {}) {
       ['UPDATE users SET pw = ? WHERE id = ?', [await hashPassword(password), me.id]],
       ['DELETE FROM sessions WHERE user_id = ? AND token <> ?', [me.id, c.get('sess')]], // logg ut andre enheter
     ]);
+    await hub.kick(me.id, c.get('sess')); // åpne live-forbindelser fra de andre enhetene avsluttes
     return c.json({ ok: true });
   });
 
   /* ---------------- tilstand + live ---------------- */
   app.get('/api/state', auth, async (c) => {
-    const [cfg, avd, users, brukere] = await Promise.all([config(), avdMap(), userNames(), db.all('SELECT * FROM brukere')]);
-    return c.json({ serverNow: Date.now(), me: publicUser(c.get('user')), config: cfg, avdelinger: avd, users, brukere: brukere.map(rowOut) });
+    const { cfg, avd, users, brukere } = await snapshot();
+    return c.json({ serverNow: Date.now(), me: publicUser(c.get('user')), config: cfg, avdelinger: avd, users, brukere });
   });
 
-  app.get('/api/events', auth, async (c) => hub.connect({ uid: c.get('user').id, ip: ipOf(c), device: deviceOf(c.req.header('user-agent')) }));
+  app.get('/api/events', auth, async (c) => hub.connect({ uid: c.get('user').id, ip: ipOf(c), device: deviceOf(c.req.header('user-agent')), sess: c.get('sess'), until: c.get('user').expires_at }));
 
   /* ---------------- infoskjermer (egen lenke per skjerm, uten innlogging) ---------------- */
   const hashEq = (a, b) => { const x = Buffer.from(tokenHash(a), 'hex'), y = Buffer.from(tokenHash(b), 'hex'); return x.length === y.length && timingSafeEqual(x, y); };
   const tokOf = (r) => { try { return vault.dec(r.token); } catch { return ''; } }; // én ødelagt rad skal ikke felle alle skjermer
   const notFoundScreen = () => new HttpError(404, 'Skjermlenken er ugyldig eller slått av.', 'not_found');
+  const touchScreen = (sid) => db.run('UPDATE screens SET last_seen = ? WHERE id = ?', [Date.now(), sid]);
+  /** Slå opp skjermen fra lenken, sjekk IP og oppdater «sist sett». */
   async function screenGuard(c) {
     const ip = ipOf(c);
     if (!(await limiter.take(ip, 'skjerm'))) throw tooMany('For mange forsøk. Vent litt og prøv igjen.');
@@ -240,18 +271,16 @@ export async function createApp(db, opts = {}) {
     if (!scr || !ipAllowed(scr.allow, ip)) throw notFoundScreen();
     await limiter.ok(ip, 'skjerm'); // vellykket oppslag nullstiller telleren, slik at skjermer som oppdaterer ofte ikke blir sperret
     c.set('screenLink', true); // Referrer-Policy: no-referrer, så lenken ikke lekker
+    await touchScreen(scr.id);
     return scr;
   }
-  const seen = (sid) => db.run('UPDATE screens SET last_seen = ? WHERE id = ?', [Date.now(), sid]);
   app.get('/api/screen/:token', async (c) => {
-    const scr = await screenGuard(c);
-    await seen(scr.id);
-    const [cfg, avd, users, brukere] = await Promise.all([config(), avdMap(), userNames(), db.all('SELECT * FROM brukere')]);
-    return c.json({ serverNow: Date.now(), config: { tittel: cfg.tittel }, avdelinger: avd, users: screenUsers(users), brukere: brukere.map(rowOut).map(screenRow) });
+    await screenGuard(c);
+    const { cfg, avd, users, brukere } = await snapshot();
+    return c.json({ serverNow: Date.now(), config: { tittel: cfg.tittel }, avdelinger: avd, users: screenUsers(users), brukere: brukere.map(screenRow) });
   });
   app.get('/api/screen/:token/events', async (c) => {
     const scr = await screenGuard(c);
-    await seen(scr.id);
     return hub.connect({ screen: true, sid: scr.id, ip: ipOf(c), device: deviceOf(c.req.header('user-agent')) });
   });
 
@@ -376,11 +405,11 @@ export async function createApp(db, opts = {}) {
     const uid = c.get('user').id, force = !!bodyOf(c).force;
     const changed = [];
     const row = await mutateRow(c.req.param('id'), (r, now) => {
+      const other = claimedByOther(r, uid, now);
       if (!force) {
         if (r.status !== 'ny') throw conflict('Brukeren er allerede behandlet.');
-        if (claimedByOther(r, uid, now)) throw conflict('Noen andre jobber med denne brukeren.');
+        if (other) throw conflict('Noen andre jobber med denne brukeren.');
       }
-      const other = claimedByOther(r, uid, now);
       const reopen = r.status !== 'ny';
       return {
         set: reopen ? "status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, updated_at = ?" : 'claim_by = ?, claim_until = ?, updated_at = ?',
@@ -402,12 +431,8 @@ export async function createApp(db, opts = {}) {
     const row = await mutateRow(c.req.param('id'), (r, now) => {
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre har overtatt denne brukeren.');
       if (r.status !== 'ny' && me.role !== 'admin') throw conflict('Brukeren er allerede markert som behandlet.');
-      let before = {};
-      try { before = JSON.parse(r.sjekk || '{}'); } catch { /* ignore */ }
-      const sjekk = { ...before };
-      if (body.sjekk && typeof body.sjekk === 'object') {
-        for (const [k, v] of Object.entries(body.sjekk)) if (/^[\w-]{1,40}$/.test(k)) sjekk[k] = !!v;
-      }
+      const before = parseSjekk(r);
+      const sjekk = cleanSjekk(body.sjekk, before);
       const notat = typeof body.notat === 'string' ? vault.enc(body.notat.slice(0, 5000)) : r.notat;
       const ext = r.status === 'ny' ? { by: uid, until: now + CLAIM_MS } : { by: r.claim_by, until: r.claim_until };
       return {
@@ -437,11 +462,14 @@ export async function createApp(db, opts = {}) {
     const row = await mutateRow(c.req.param('id'), (r, now) => {
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre har overtatt denne brukeren.');
       if (r.status !== 'ny') throw conflict('Brukeren er allerede markert som behandlet.');
-      const sjekk = {};
-      if (body.sjekk && typeof body.sjekk === 'object') for (const [k, v] of Object.entries(body.sjekk)) if (/^[\w-]{1,40}$/.test(k)) sjekk[k] = !!v;
+      // Bare den som har reservert brukeren kan ferdigstille den (ikke en ledig rad).
+      if (!(r.claim_by === uid && r.claim_until > now)) throw conflict('Reservasjonen din har utløpt, eller brukeren er ikke reservert av deg. Forleng reservasjonen og prøv igjen.');
+      // Felt som ikke sendes beholdes. Avkrysninger slås sammen med de eksisterende.
+      const sjekk = cleanSjekk(body.sjekk, parseSjekk(r));
+      const notatFinal = typeof body.notat === 'string' ? vault.enc(notat) : r.notat;
       return {
         set: 'status = ?, sjekk = ?, notat = ?, done_by = ?, done_at = ?, claim_by = NULL, claim_until = 0, updated_at = ?',
-        args: [status, JSON.stringify(sjekk), vault.enc(notat), uid, now, now],
+        args: [status, JSON.stringify(sjekk), notatFinal, uid, now, now],
         after: () => logEvent(uid, r.id, status, status === 'avvik' ? { notat } : null),
       };
     });
@@ -451,7 +479,8 @@ export async function createApp(db, opts = {}) {
   app.post('/api/brukere/:id/release', auth, canWrite, async (c) => {
     const uid = c.get('user').id;
     const row = await mutateRow(c.req.param('id'), (r, now) => {
-      if (r.claim_by && r.claim_by !== uid && r.claim_until > now) throw conflict('Reservasjonen tilhører en annen.');
+      if (r.status !== 'ny') throw conflict('Brukeren er allerede behandlet.');
+      if (claimedByOther(r, uid, now)) throw conflict('Reservasjonen tilhører en annen.');
       return { set: 'claim_by = NULL, claim_until = 0, updated_at = ?', args: [now], after: () => logEvent(uid, r.id, 'lagt tilbake') };
     });
     return rowJson(c, row);
@@ -470,17 +499,22 @@ export async function createApp(db, opts = {}) {
   // Gjenåpne (fra avviksliste) – legges tilbake i køen
   app.post('/api/brukere/:id/reopen', auth, canWrite, async (c) => {
     const uid = c.get('user').id;
-    const row = await mutateRow(c.req.param('id'), (r, now) => ({
-      set: "status = 'ny', done_by = NULL, done_at = 0, claim_by = NULL, claim_until = 0, updated_at = ?", args: [now],
-      after: () => logEvent(uid, r.id, 'gjenåpnet', { fra: r.status }),
-    }));
+    const row = await mutateRow(c.req.param('id'), (r, now) => {
+      // Gjenåpning skal ikke ta fra en som jobber med brukeren akkurat nå.
+      if (claimedByOther(r, uid, now)) throw conflict('Noen andre jobber med denne brukeren.');
+      return {
+        set: "status = 'ny', done_by = NULL, done_at = 0, claim_by = NULL, claim_until = 0, updated_at = ?", args: [now],
+        after: () => logEvent(uid, r.id, 'gjenåpnet', { fra: r.status }),
+      };
+    });
     return rowJson(c, row);
   });
 
   const decLog = (v) => { try { return v ? JSON.parse(vault.dec(v)) : null; } catch { return { feil: 'Kunne ikke dekrypteres' }; } };
+  const logOut = (r) => ({ at: r.at, userId: r.user_id, handling: r.handling, detaljer: decLog(r.detaljer) });
   app.get('/api/brukere/:id/logg', auth, async (c) => {
     const rows = await db.all('SELECT at, user_id, handling, detaljer FROM logg WHERE epj_id = (SELECT epj_id FROM brukere WHERE id = ?) ORDER BY at DESC, id DESC LIMIT 100', [Number(c.req.param('id'))]);
-    return c.json({ logg: rows.map((r) => ({ at: r.at, userId: r.user_id, handling: r.handling, detaljer: decLog(r.detaljer) })) });
+    return c.json({ logg: rows.map(logOut) });
   });
 
   // Logg med sidetall. where/args bygges av kallerne; EPJ-ID søkes som prefiks, og % og _ er ikke jokertegn.
@@ -494,8 +528,9 @@ export async function createApp(db, opts = {}) {
     const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
     const total = (await db.get(`SELECT COUNT(*) n FROM logg l ${w}`, args)).n;
     const sider = Math.max(1, Math.ceil(total / LOGG_SIDE));
-    const rows = await db.all(`SELECT l.id, l.at, l.user_id, l.epj_id, l.handling, l.detaljer FROM logg l ${w} ORDER BY l.id DESC LIMIT ? OFFSET ?`, [...args, LOGG_SIDE, (Math.min(side, sider) - 1) * LOGG_SIDE]);
-    return { total, side: Math.min(side, sider), sider, logg: rows.map((r) => ({ id: r.id, at: r.at, userId: r.user_id, epjId: r.epj_id, handling: r.handling, detaljer: decLog(r.detaljer) })) };
+    const page = Math.min(side, sider); // for høyt sidetall gir siste side
+    const rows = await db.all(`SELECT l.id, l.at, l.user_id, l.epj_id, l.handling, l.detaljer FROM logg l ${w} ORDER BY l.id DESC LIMIT ? OFFSET ?`, [...args, LOGG_SIDE, (page - 1) * LOGG_SIDE]);
+    return { total, side: page, sider, logg: rows.map((r) => ({ id: r.id, epjId: r.epj_id, ...logOut(r) })) };
   }
 
   // Min egen historikk: hva jeg selv har gjort med hvilke EPJ-ID-er. Nyeste først.
@@ -515,12 +550,12 @@ export async function createApp(db, opts = {}) {
     if (typeof tittel !== 'string' || tittel.length > 200) throw bad('Ugyldig tittel.');
     if (!Array.isArray(sjekkliste) || sjekkliste.length > 50) throw bad('Ugyldig sjekkliste.');
     const list = [];
-    const seen2 = new Set();
+    const ids = new Set();
     for (const it of sjekkliste) {
       const id = String(it?.id || ''), tekst = String(it?.tekst || '').trim().slice(0, 300);
-      if (!/^[\w-]{1,40}$/.test(id) || seen2.has(id)) throw bad('Ugyldig sjekkpunkt-ID.');
+      if (!CHECK_ID.test(id) || ids.has(id)) throw bad('Ugyldig sjekkpunkt-ID.');
       if (!tekst) continue;
-      seen2.add(id); list.push({ id, tekst });
+      ids.add(id); list.push({ id, tekst });
     }
     const upsert = 'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
     await db.batch([[upsert, ['tittel', JSON.stringify(tittel.trim())]], [upsert, ['sjekkliste', JSON.stringify(list)]]]);
@@ -557,7 +592,7 @@ export async function createApp(db, opts = {}) {
       ...nyeAvd.map((n) => ['INSERT OR IGNORE INTO avdelinger(navn) VALUES (?)', [n]]),
       ...rows.map(([id, navn, r]) => ["INSERT OR IGNORE INTO brukere(epj_id, avd_id, status, rad, import_at, updated_at) VALUES (?, (SELECT id FROM avdelinger WHERE navn = ?), 'ny', ?, ?, ?)", [id, navn, r, now, now]]),
     ];
-    for (let i = 0; i < stmts.length; i += 400) await db.batch(stmts.slice(i, i + 400));
+    await batchChunked(db, stmts);
     await logEvent(c.get('user').id, null, 'import', { inserted, skipped });
     await hub.broadcast({ t: 'reload' });
     return c.json({ inserted, skipped, empty, perAvd, nyeAvd });
@@ -586,7 +621,7 @@ export async function createApp(db, opts = {}) {
     });
   });
 
-  app.get('/api/export.csv', auth, notCrossSite, async (c) => {
+  app.get('/api/export.csv', auth, admin, notCrossSite, async (c) => {
     const [us, avd, cfg, rows] = await Promise.all([userNames(), avdMap(), config(), db.all('SELECT * FROM brukere ORDER BY rad')]);
     const names = Object.fromEntries(us.map((u) => [u.id, u.name]));
     const items = cfg.sjekkliste;
@@ -623,26 +658,33 @@ export async function createApp(db, opts = {}) {
 
   app.post('/api/users', auth, admin, async (c) => {
     const { username, name, role, password } = bodyOf(c);
+    const navn = cleanName(name || '');
     const err = validateUsername(username) || validatePassword(password)
-      || (!String(name || '').trim() ? 'Skriv inn navn.' : null) || (!ROLES.includes(role) ? 'Ugyldig rolle.' : null);
+      || (!navn ? 'Skriv inn navn.' : null) || (!ROLES.includes(role) ? 'Ugyldig rolle.' : null);
     if (err) throw bad(err);
     const taken = () => conflict('Brukernavnet er allerede i bruk.');
     if (await db.get('SELECT id FROM users WHERE username = ?', [username.trim()])) throw taken();
     let id;
     try {
       ({ lastId: id } = await db.run('INSERT INTO users(username, name, pw, role, active, created_at) VALUES (?, ?, ?, ?, 1, ?)',
-        [username.trim(), String(name).trim().slice(0, 100), await hashPassword(password), role, Date.now()]));
+        [username.trim(), navn, await hashPassword(password), role, Date.now()]));
     } catch (e) { if (/UNIQUE/i.test(String(e?.message))) throw taken(); throw e; }
     await logEvent(c.get('user').id, null, 'konto opprettet', { id, username, role });
     await hub.broadcast({ t: 'users', users: await userNames() });
     return c.json({ user: publicUser(await db.get('SELECT * FROM users WHERE id = ?', [id])) });
   });
 
+  /** Kontoen med gitt ID, eller 404. */
+  const userById = async (id) => {
+    const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
+    if (!u) throw new HttpError(404, 'Fant ikke kontoen.', 'not_found');
+    return u;
+  };
+
   // Lag en engangslenke (24 t) som logger personen inn på én enhet. Ny lenke erstatter eldre ubrukte.
   app.post('/api/users/:id/login-link', auth, admin, async (c) => {
     const id = Number(c.req.param('id'));
-    const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
-    if (!u) throw new HttpError(404, 'Fant ikke kontoen.', 'not_found');
+    const u = await userById(id);
     if (!u.active) throw conflict('Kontoen er deaktivert.');
     const tok = newToken(), now = Date.now();
     await db.batch([
@@ -657,11 +699,10 @@ export async function createApp(db, opts = {}) {
   app.patch('/api/users/:id', auth, admin, async (c) => {
     const me = c.get('user');
     const id = Number(c.req.param('id'));
-    const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
-    if (!u) throw new HttpError(404, 'Fant ikke kontoen.', 'not_found');
+    const u = await userById(id);
     const { name, role, active, password } = bodyOf(c);
     const upd = {};
-    if (name !== undefined) { if (!String(name).trim()) throw bad('Skriv inn navn.'); upd.name = String(name).trim().slice(0, 100); }
+    if (name !== undefined) { const navn = cleanName(name); if (!navn) throw bad('Skriv inn navn.'); upd.name = navn; }
     if (role !== undefined) { if (!ROLES.includes(role)) throw bad('Ugyldig rolle.'); upd.role = role; }
     if (active !== undefined) upd.active = active ? 1 : 0;
     if (password !== undefined) { const e = validatePassword(password); if (e) throw bad(e); upd.pw = await hashPassword(password); }
@@ -683,7 +724,8 @@ export async function createApp(db, opts = {}) {
     if (upd.active === 0) after.push([`UPDATE brukere SET claim_by = NULL, claim_until = 0, updated_at = ? WHERE claim_by = ? AND status = 'ny'`, [Date.now(), id]]);
     if (after.length) await db.batch(after);
     await logEvent(me.id, null, 'konto endret', { id, felt: keys.filter((k) => k !== 'pw').concat(upd.pw ? ['passord'] : []) });
-    if (upd.active === 0 || (upd.pw && id !== me.id)) await hub.kick(id);
+    if (upd.active === 0) await hub.kick(id);
+    else if (upd.pw) await hub.kick(id, id === me.id ? c.get('sess') : null); // passordbytte: alle økter unntatt den som gjorde endringen
     if (upd.active === 0) await hub.broadcast({ t: 'reload' });
     await hub.broadcast({ t: 'users', users: await userNames() });
     if (upd.role) await hub.me(id); // rolleendring: be klienten til kontoen hente /api/me på nytt

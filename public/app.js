@@ -35,8 +35,9 @@ const ls = {
 };
 /* Lys/mørk (funksjoner i theme.js: themePref(), setTheme()) */
 const THEMES = [['system','System'],['light','Lys'],['dark','Mørk']];
+function isDark(){ return getComputedStyle(document.documentElement).colorScheme === 'dark'; }
 function themeBtn(){
-  const dark = getComputedStyle(document.documentElement).colorScheme === 'dark';
+  const dark = isDark();
   const ic = dark
     ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
     : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
@@ -97,12 +98,25 @@ function rows(){
   _rowsCache = {ver:S.ver, rows:out};
   return out;
 }
+let _avdCache = {ver:-1, map:new Map()};
+/** Radene i én avdeling (nøkkel som tekst), i samme rekkefølge som rows(). Bygges én gang per S.ver. */
+function avdRows(k){
+  if (_avdCache.ver !== S.ver){
+    const map = new Map();
+    for (const r of rows()){ let list = map.get(r._avd); if (!list) map.set(r._avd, list = []); list.push(r); }
+    _avdCache = {ver:S.ver, map};
+  }
+  return _avdCache.map.get(k) || [];
+}
 function st(r, t=now()){
   if (r.status==='ferdig') return 'ferdig';
   if (r.status==='avvik') return 'avvik';
   if (r.claimBy && r.claimUntil > t) return 'pagar';
   return 'ny';
 }
+function isDone(r){ return r.status==='ferdig' || r.status==='avvik'; }
+/** Hvor mange av `list` jeg har behandlet (ferdig eller avvik), eventuelt bare fra og med `since`. */
+function myDoneCount(list, since){ return list.filter(r=>r.doneBy===S.me.id && isDone(r) && (since==null || r.doneAt>=since)).length; }
 const ST_LABEL = {ferdig:'Ferdig', avvik:'Avvik', pagar:'Pågår', ny:'Gjenstår'};
 const ST_ICON = {ferdig:'✓', avvik:'!', pagar:'●', ny:'○'};
 function badge(s){return `<span class="badge ${s}">${ST_ICON[s]} ${ST_LABEL[s]}</span>`;}
@@ -137,23 +151,16 @@ function applyRows(list){
 function setUsers(list){ S.names = {}; for (const u of list||[]) S.names[u.id] = u.name; }
 async function loadState(){
   const t0 = Date.now();
-  if (S.screen){
-    const s = await api('GET','/api/screen/'+S.screen);
-    S.skew = s.serverNow - Math.round((t0+Date.now())/2);
-    S.config = s.config; S.avdelinger = s.avdelinger || {}; setUsers(s.users);
-    S.data = new Map(s.brukere.map(r=>[r.id, r])); S.ver++;
-    S.configLoaded = true; S.screenErr=''; S.lastSnap = Date.now();
-    schedule(); return;
-  }
-  const s = await api('GET','/api/state');
+  const screen = S.screen; // infoskjerm: egen adresse, ingen innlogget bruker og ingen sjekkliste-kladd
+  const s = await api('GET', screen ? '/api/screen/'+screen : '/api/state');
   S.skew = s.serverNow - Math.round((t0+Date.now())/2);
-  S.me = s.me; setRole();
-  S.config = s.config;
-  if (S._ckDraft) S.config = {...S.config, sjekkliste:S._ckDraft};
+  if (!screen){ S.me = s.me; setRole(); }
+  S.config = !screen && S._ckDraft ? {...s.config, sjekkliste:S._ckDraft} : s.config;
   S.avdelinger = s.avdelinger || {};
   setUsers(s.users);
   S.data = new Map(s.brukere.map(r=>[r.id, r])); S.ver++;
   S.configLoaded = true; S.lastSnap = Date.now();
+  if (screen) S.screenErr = '';
   schedule();
 }
 function setRole(){ S.canEdit = S.me?.role==='admin'; S.readOnly = S.me?.role==='leser'; }
@@ -162,7 +169,7 @@ function setLive(state, text){ const el=$('#live'); el.className='live '+state; 
 let reconnectT = null, reloadT = null;
 function connect(){
   clearTimeout(reconnectT);
-  if (S.es) { try{S.es.close();}catch{} }
+  closeEs();
   const es = new EventSource(S.screen ? '/api/screen/'+S.screen+'/events' : '/api/events');
   S.es = es;
   let hadError = false;
@@ -192,11 +199,17 @@ function connect(){
     }
   };
 }
+function closeEs(){ if (S.es){ try{S.es.close();}catch{} S.es=null; } }
+/** Felles for utløpt økt og utlogging: steng live-forbindelsen og glem data og innlogget bruker. */
+function resetSession(){
+  closeEs();
+  S.me=null; S.configLoaded=false; S.data=new Map(); S.ver++; S.adminUsers=null;
+  setRole(); setLive('','Ikke innlogget');
+}
 function sessionEnded(msg){
   if (!S.me) return;
-  if (S.es){ try{S.es.close();}catch{} S.es=null; }
-  S.me=null; S.configLoaded=false; S.data=new Map(); S.ver++; S.edit=null; S.celebrate=null; S.sheet=null; S.adminUsers=null;
-  setRole(); setLive('','Ikke innlogget');
+  resetSession();
+  S.edit=null; S.celebrate=null; S.sheet=null;
   toast(msg || 'Innloggingen er utløpt. Logg inn på nytt.');
   render();
 }
@@ -261,12 +274,20 @@ function noteInput(v){
   if (S.cur==null || !S.edit) return; S.edit.notat = v;
   if (!S.readOnly) patchDoc(S.cur, {notat:v}, 900);
 }
+/** Fokuser notatfeltet etter neste tegning (valgfritt med ny plassholdertekst). */
+function focusNote(placeholder){
+  setTimeout(()=>{
+    const ta = $('#noteTa'); if (!ta) return;
+    if (placeholder) ta.placeholder = placeholder;
+    ta.focus(); ta.scrollIntoView({block:'center',behavior:'smooth'});
+  }, 60);
+}
 async function finish(status){
   const d = getCur(); if (!d || S.cur==null) return;
   const items = checklist(); const done = items.filter(i=>S.edit.sjekk[i.id]).length;
   if (status==='avvik' && !S.edit.notat.trim()){
     S.noteOpen = true; render(); haptic(30);
-    setTimeout(()=>{ const ta = $('#noteTa'); if (ta){ ta.placeholder='Skriv kort hva som må følges opp…'; ta.focus(); ta.scrollIntoView({block:'center',behavior:'smooth'}); } }, 60);
+    focusNote('Skriv kort hva som må følges opp…');
     toast('Skriv et notat om hva avviket gjelder.'); return;
   }
   if (status==='ferdig' && done < items.length){
@@ -426,12 +447,14 @@ function views(){
   v.push({k:'konto',t:'Konto',i:IC.user});
   return v;
 }
+/** Startvisning når adressen ikke sier noe annet: oversikten på store skjermer, ellers Migrer. */
+function defaultView(){ return innerWidth>=1000 ? 'dashboard' : 'migrer'; }
 function route(){
   if (S.screen){ S.view='dashboard'; render(); return; }
   const h = location.hash.replace('#','');
   const ok = views().map(v=>v.k);
   if (ok.includes(h) || h==='info') S.view = h;
-  else S.view = noData() ? 'info' : innerWidth>=1000 ? 'dashboard' : 'migrer';
+  else S.view = noData() ? 'info' : defaultView();
   if (S.view==='konto') loadMyLog();
   if (S.view==='admin' && S.canEdit){ loadUsers(); loadScreens(); if (S.admTab==='logg') loadLog(); }
   S.sheet = null;
@@ -485,7 +508,7 @@ function render(){
   if (S.me && S.configLoaded && !S.screen){ // Info vises bare mens det ikke finnes brukere; Migrer bare når det finnes
     const e = noData();
     if (e && S.view==='migrer') S.view = 'info';
-    else if (!e && S.view==='info') S.view = innerWidth>=1000 ? 'dashboard' : 'migrer';
+    else if (!e && S.view==='info') S.view = defaultView();
   }
   const vs = loggedIn ? views() : [];
   const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}">${v.i}<span>${v.t}</span></a>`).join('');
@@ -557,12 +580,12 @@ function loadJsQR(){
   return new Promise((ok,fail)=>{ const s=document.createElement('script'); s.src='vendor/jsQR.js'; s.onload=ok; s.onerror=()=>fail(new Error('jsQR')); document.head.appendChild(s); });
 }
 function stopScan(){
-  const st = scanState; scanState = null;
-  if (!st) return;
-  st.stopped = true; cancelAnimationFrame(st.raf);
-  if (st.stream) st.stream.getTracks().forEach(t=>t.stop());
-  st.el.remove();
-  document.removeEventListener('keydown', st.onKey);
+  const scan = scanState; scanState = null;
+  if (!scan) return;
+  scan.stopped = true; cancelAnimationFrame(scan.raf);
+  if (scan.stream) scan.stream.getTracks().forEach(t=>t.stop());
+  scan.el.remove();
+  document.removeEventListener('keydown', scan.onKey);
 }
 async function startScan(){
   if (scanState) return;
@@ -573,29 +596,29 @@ async function startScan(){
   el.className = 'scan-bg'; el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-label','Skann QR-kode');
   el.innerHTML = `<div class="scan"><div class="scan-view"><video playsinline muted></video><div class="scan-frame"></div></div><div class="scan-msg" aria-live="polite">Starter kamera …</div><button class="btn" type="button">Avbryt</button></div>`;
   document.body.appendChild(el);
-  const st = scanState = {el, stream:null, raf:0, stopped:false, onKey:e=>{ if (e.key==='Escape') stopScan(); }};
-  document.addEventListener('keydown', st.onKey);
+  const scan = scanState = {el, stream:null, raf:0, stopped:false, onKey:e=>{ if (e.key==='Escape') stopScan(); }};
+  document.addEventListener('keydown', scan.onKey);
   el.querySelector('button').onclick = stopScan;
   const msg = t=>{ const m = el.querySelector('.scan-msg'); if (m) m.textContent = t; };
   try{
     await loadJsQR();
-    st.stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1280}}, audio:false});
+    scan.stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1280}}, audio:false});
   }catch(e){
-    if (st.stopped) return; // brukeren avbrøt
+    if (scan.stopped) return; // brukeren avbrøt
     stopScan();
     S.authErr = e && e.name==='NotAllowedError'
       ? 'Kameratilgang ble avslått. Tillat kamera i nettleseren, eller logg inn med brukernavn og passord.'
       : 'Kunne ikke starte kameraet. Logg inn med brukernavn og passord.';
     render(); return;
   }
-  if (st.stopped){ st.stream.getTracks().forEach(t=>t.stop()); return; }
-  const v = el.querySelector('video'); v.srcObject = st.stream; await v.play().catch(()=>{});
+  if (scan.stopped){ scan.stream.getTracks().forEach(t=>t.stop()); return; }
+  const v = el.querySelector('video'); v.srcObject = scan.stream; await v.play().catch(()=>{});
   msg('Hold QR-koden foran kameraet');
   const cv = document.createElement('canvas'), cx = cv.getContext('2d',{willReadFrequently:true});
   let last = 0, warned = 0;
   const tick = t=>{
-    if (st.stopped) return;
-    st.raf = requestAnimationFrame(tick);
+    if (scan.stopped) return;
+    scan.raf = requestAnimationFrame(tick);
     if (t-last < 120 || v.readyState < 2 || !v.videoWidth) return;
     last = t;
     const sc = Math.min(1, 640/v.videoWidth);
@@ -608,7 +631,7 @@ async function startScan(){
     if (!token){ if (t-warned > 2500){ warned = t; msg('Dette er ikke en innloggings-QR for denne appen.'); } return; }
     stopScan(); qrLogin(token);
   };
-  st.raf = requestAnimationFrame(tick);
+  scan.raf = requestAnimationFrame(tick);
 }
 async function qrLogin(token){
   S.authBusy = true; S.authErr = ''; render();
@@ -639,7 +662,7 @@ async function submitAuth(kind, form){
 /* ---------- KONTO ---------- */
 function kontoView(){
   const me = S.me;
-  const mineTotal = rows().filter(r=>r.doneBy===me.id && (r.status==='ferdig'||r.status==='avvik')).length;
+  const mineTotal = myDoneCount(rows());
   const m = S.kontoMsg;
   const hist = S.myLog;
   const hrow = l=>`<tr><td class="rsub" style="white-space:nowrap">${esc(logTime(l.at))}</td><td><span class="num" style="font-weight:600">${esc(l.epjId)}</span></td><td>${esc(LOG_LABEL[l.handling]||l.handling)}${logDesc(l)?`<div class="rsub log-d">${esc(logDesc(l))}</div>`:''}</td></tr>`;
@@ -685,9 +708,9 @@ async function submitPassword(form){
 }
 async function logout(){
   try{ await api('POST','/api/logout'); }catch{}
-  if (S.es){ try{S.es.close();}catch{} S.es=null; }
-  S.me=null; setRole(); S.configLoaded=false; S.data=new Map(); S.ver++; closeCur(); S.adminUsers=null; S.kontoMsg=null; S.myLog=undefined; S.logRows=undefined;
-  setLive('','Ikke innlogget'); location.hash=''; render();
+  resetSession();
+  closeCur(); S.kontoMsg=null; S.myLog=undefined; S.logRows=undefined;
+  location.hash=''; render();
 }
 
 /* ---------- bekreftelse etter «Ferdig» ---------- */
@@ -695,13 +718,13 @@ const CELEBRATE_MS = 2400;
 function buildCelebration(status, d, id){
   const all = rows(), t = now();
   const scopeKey = S.avdFilter;
-  const scope = scopeKey==='*' ? all : all.filter(r=>r._avd===scopeKey);
+  const scope = scopeKey==='*' ? all : avdRows(scopeKey);
   const isThis = r => r._id===id;
   const total = scope.length;
-  const left = scope.filter(r=>!isThis(r) && r.status!=='ferdig' && r.status!=='avvik').length;
+  const left = scope.filter(r=>!isThis(r) && !isDone(r)).length;
   const doneNow = total - left, doneBefore = doneNow - 1;
   const sod = startOfDay();
-  const mine = all.filter(r=>!isThis(r) && r.doneBy===S.me.id && r.doneAt>=sod && (r.status==='ferdig'||r.status==='avvik')).length + 1;
+  const mine = myDoneCount(all.filter(r=>!isThis(r)), sod) + 1;
   const where = scopeKey==='*' ? 'totalt' : 'i ' + avdName(scopeKey);
   const p0 = total ? doneBefore/total*100 : 0, p1 = total ? doneNow/total*100 : 0;
   const crossed = [25,50,75,90].find(m => p0 < m && p1 >= m);
@@ -799,11 +822,11 @@ function migView(){
   const t = now();
   const keys = avdKeys();
   if (S.avdFilter!=='*' && !keys.includes(S.avdFilter)) S.avdFilter='*';
-  const scope = S.avdFilter==='*' ? all : all.filter(r=>r._avd===S.avdFilter);
+  const scope = S.avdFilter==='*' ? all : avdRows(S.avdFilter);
   const c = counts(scope, t);
   const sod = startOfDay();
-  const mineToday = all.filter(r=>r.doneBy===S.me.id && r.doneAt>=sod && (r.status==='ferdig'||r.status==='avvik')).length;
-  const mineTotal = all.filter(r=>r.doneBy===S.me.id && (r.status==='ferdig'||r.status==='avvik')).length;
+  const mineToday = myDoneCount(all, sod);
+  const mineTotal = myDoneCount(all);
   const liveCls = S.stale ? 'warn' : (S.lastSnap ? 'on' : '');
 
   const d = getCur();
@@ -887,7 +910,7 @@ function sheetView(all, t){
     return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-avd"><div class="sheet" data-act="noop"><div class="grab"></div>
       <div class="sheet-h"><h3>Velg avdeling</h3><button class="btn sm ghost" data-act="closeSheet">Lukk</button></div>
       <div class="searchbox">${IC.search}<input class="input" id="avdIn" data-in="avdq" placeholder="Søk etter avdeling (% eller * som wildcard)" value="${esc(S.avdQ)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="font-family:inherit;font-size:16px"></div>
-      <div class="sheet-b">${opt('*','Alle avdelinger',all)}${keys.map(k=>opt(k, avdName(k), all.filter(r=>r._avd===k))).join('')}${q && !keys.length ? '<p class="note-sm" style="padding:8px 10px">Ingen avdelinger med dette navnet.</p>' : ''}</div></div></div>`;
+      <div class="sheet-b">${opt('*','Alle avdelinger',all)}${keys.map(k=>opt(k, avdName(k), avdRows(k))).join('')}${q && !keys.length ? '<p class="note-sm" style="padding:8px 10px">Ingen avdelinger med dette navnet.</p>' : ''}</div></div></div>`;
   }
   if (S.sheet==='search'){
     const q = S.search.trim().toLowerCase();
@@ -949,7 +972,6 @@ const fillRows = (p, mk) => p.pages>1 ? Array.from({length:p.size-p.items.length
 setInterval(()=>{ if (!rotWanted || document.hidden || S.view!=='dashboard') return; const k = Math.floor(Date.now()/ROTATE_MS); if (k!==rotTick){ rotTick=k; schedule(); } }, 1000);
 
 /* ---------- varsel på oversikten når noen fullfører en bruker ---------- */
-const isDone = r => r.status==='ferdig' || r.status==='avvik';
 function doneIn(avd){ let n=0, t=0; for (const r of S.data.values()){ if (avd!=null && String(r.avd)!==avd) continue; t++; if (isDone(r)) n++; } return {n, t}; }
 let dcT = null;
 function dashCelebrate(fresh, b0, avd0){
@@ -1041,11 +1063,15 @@ function dcView(){
       <div class="dc-body"><div class="dc-h">${big?esc(c.items.length?'Sist ferdig':c.title):esc(c.title)}</div>${lines}
         <div class="dc-bar"><span style="width:${p.toFixed(1)}%"></span></div><div class="dc-s">${esc(c.stats)}</div></div></div></div>`;
 }
+/** Nøkkeltall-kort i oversikten: etikett, verdi, undertekst og valgfri fargeprikk. */
+function kpi(l, v, sub, color){
+  return `<div class="card kpi"><div class="l">${color?`<i style="background:${color}"></i>`:''}${l}</div><div class="v num">${v}</div><div class="s">${sub}</div></div>`;
+}
 function dagView(){
   rotWanted = false;
   const all = rows(), t = now();
   const off = S.dashDay, [d0,d1] = dayBounds(off);
-  const done = all.filter(r=>(r.status==='ferdig'||r.status==='avvik') && r.doneAt>=d0 && r.doneAt<d1);
+  const done = all.filter(r=>isDone(r) && r.doneAt>=d0 && r.doneAt<d1);
   const nFerdig = done.filter(r=>r.status==='ferdig').length, nAvvik = done.length-nFerdig;
   const who = new Set(done.map(r=>r.doneBy));
   const hours = Array.from({length:24},(_,h)=>({h,n:0}));
@@ -1059,9 +1085,8 @@ function dagView(){
   const bars = hours.filter(x=>x.h>=lo && x.h<=hi).map(x=>({n:x.n, label:String(x.h).padStart(2,'0'), tip:`kl. ${String(x.h).padStart(2,'0')}–${String((x.h+1)%24).padStart(2,'0')}: ${x.n} behandlet`}));
   const title = new Date(d0).toLocaleDateString('nb-NO',{weekday:'long',day:'numeric',month:'long'});
   const nav = `<div class="daynav"><button class="iconbtn" data-act="dayStep" data-d="1" aria-label="Forrige dag">‹</button><div class="daytitle"><b>${off===0?'I dag':off===1?'I går':esc(title)}</b>${off<2?`<span>${esc(title)}</span>`:''}</div><button class="iconbtn" data-act="dayStep" data-d="-1" aria-label="Neste dag" ${off===0?'disabled':''}>›</button>${off?`<button class="btn sm ghost" data-act="dayStep" data-d="0">I dag</button>`:''}</div>`;
-  const kpi = (l,v,sub,color) => `<div class="card kpi"><div class="l">${color?`<i style="background:${color}"></i>`:''}${l}</div><div class="v num">${v}</div><div class="s">${sub}</div></div>`;
   // per avdeling denne dagen
-  const per = avdKeys().map(k=>{ const list=all.filter(r=>r._avd===k); const dd=done.filter(r=>r._avd===k); const cc=counts(list,t);
+  const per = avdKeys().map(k=>{ const list=avdRows(k); const dd=done.filter(r=>r._avd===k); const cc=counts(list,t);
     return {k, navn:avdName(k), n:dd.length, ferdig:dd.filter(r=>r.status==='ferdig').length, avvik:dd.filter(r=>r.status==='avvik').length, rest:cc.ny+cc.pagar}; })
     .sort((a,b)=>b.n-a.n || a.navn.localeCompare(b.navn,'nb'));
   const maxN = Math.max(1, ...per.map(a=>a.n));
@@ -1102,12 +1127,12 @@ function dashView(){
   const c = counts(all, t);
   const behandlet = c.ferdig + c.avvik;
   const sod = startOfDay(), hourAgo = t-3600e3;
-  const doneRows = all.filter(r=>(r.status==='ferdig'||r.status==='avvik') && r.doneAt);
-  const today = doneRows.filter(r=>r.doneAt>=sod).length;
-  const lastHour = doneRows.filter(r=>r.doneAt>=hourAgo).length;
+  const finished = all.filter(r=>isDone(r) && r.doneAt);
+  const today = finished.filter(r=>r.doneAt>=sod).length;
+  const lastHour = finished.filter(r=>r.doneAt>=hourAgo).length;
   // per dag siste 14 dager
   const days = []; for (let i=13;i>=0;i--){ const d0 = startOfDay(t - i*86400e3); days.push({d0, n:0}); }
-  for (const r of doneRows){ const d0=startOfDay(r.doneAt); const x=days.find(d=>d.d0===d0); if(x) x.n++; }
+  for (const r of finished){ const d0=startOfDay(r.doneAt); const x=days.find(d=>d.d0===d0); if(x) x.n++; }
   const active = days.filter(d=>d.n>0 && d.d0<sod);
   const avgDay = active.length ? active.reduce((a,b)=>a+b.n,0)/active.length : (today||0);
   const remaining = c.ny + c.pagar;
@@ -1115,18 +1140,17 @@ function dashView(){
   const activeNow = new Set(all.filter(r=>st(r,t)==='pagar').map(r=>r.claimBy)).size;
 
   // per avdeling
-  const per = avdKeys().map(k=>{ const list = all.filter(r=>r._avd===k); const cc = counts(list, t); return {k, navn:avdName(k), ...cc, p:pct(cc.ferdig+cc.avvik, cc.total)}; });
+  const per = avdKeys().map(k=>{ const list = avdRows(k); const cc = counts(list, t); return {k, navn:avdName(k), ...cc, p:pct(cc.ferdig+cc.avvik, cc.total)}; });
   const sorters = {navn:(a,b)=>a.navn.localeCompare(b.navn,'nb'), p:(a,b)=>b.p-a.p || a.navn.localeCompare(b.navn,'nb'), ny:(a,b)=>b.ny-a.ny, avvik:(a,b)=>b.avvik-a.avvik};
   per.sort(sorters[S.sortAvd]||sorters.navn);
   if (fixedLayout()) per.sort((a,b)=>b.avvik-a.avvik || (b.ny+b.pagar)-(a.ny+a.pagar) || a.navn.localeCompare(b.navn,'nb')); // uten scrolling: det som trenger mest først
   // per person
   const ppl = {};
-  for (const r of doneRows){ const p = ppl[r.doneBy] || (ppl[r.doneBy]={id:r.doneBy,total:0,today:0,avvik:0}); p.total++; if (r.doneAt>=sod) p.today++; if(r.status==='avvik') p.avvik++; }
+  for (const r of finished){ const p = ppl[r.doneBy] || (ppl[r.doneBy]={id:r.doneBy,total:0,today:0,avvik:0}); p.total++; if (r.doneAt>=sod) p.today++; if(r.status==='avvik') p.avvik++; }
   const people = Object.values(ppl).sort((a,b)=>b.today-a.today || b.total-a.total);
   const avvik = all.filter(r=>r.status==='avvik').sort((a,b)=>(b.doneAt||0)-(a.doneAt||0));
   const pA = paged(per, 8), pP = paged(people, 6), pV = paged(avvik.slice(0,100), 4);
 
-  const kpi = (l,v,s,color) => `<div class="card kpi"><div class="l">${color?`<i style="background:${color}"></i>`:''}${l}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`;
   const thS = (k,l,cls='') => `<th class="sort ${cls}" data-act="sort" data-sort="${k}">${l}${S.sortAvd===k?' ↓':''}</th>`;
 
   return `<div class="fade" data-key="v-dashboard">
@@ -1277,7 +1301,7 @@ function logDesc(l){
 const DONE_PAGE = 25;
 function doneRows(){
   const q = S.doneQ, epj = q.epj.trim().toLowerCase();
-  return [...S.data.values()].filter(d=>(d.status==='ferdig'||d.status==='avvik')
+  return [...S.data.values()].filter(d=>isDone(d)
       && (!q.status || d.status===q.status)
       && (!q.user || String(d.doneBy)===q.user)
       && (!epj || String(d.epjId).toLowerCase().startsWith(epj)))
@@ -1287,7 +1311,7 @@ function doneCard(){
   const all = doneRows(), q = S.doneQ, items = checklist();
   const sider = Math.max(1, Math.ceil(all.length/DONE_PAGE));
   S.doneSide = Math.min(Math.max(1, S.doneSide), sider);
-  const rows = all.slice((S.doneSide-1)*DONE_PAGE, S.doneSide*DONE_PAGE);
+  const pageRows = all.slice((S.doneSide-1)*DONE_PAGE, S.doneSide*DONE_PAGE);
   const who = [...new Set([...S.data.values()].filter(d=>d.doneBy).map(d=>d.doneBy))].sort((a,b)=>name(a).localeCompare(name(b),'nb'));
   const tr = d=>{
     const hit = items.filter(i=>d.sjekk?.[i.id]), miss = items.filter(i=>!d.sjekk?.[i.id]);
@@ -1308,13 +1332,13 @@ function doneCard(){
       <select class="input" name="user" aria-label="Behandlet av"><option value="">Alle medarbeidere</option>${who.map(u=>`<option value="${u}" ${String(u)===String(q.user)?'selected':''}>${esc(name(u))}</option>`).join('')}</select>
       <button class="btn sm primary" type="submit">Søk</button>
     </form>
-    ${rows.length ? `<div class="stbl-wrap"><table class="stbl"><thead><tr><th>Gammel EPJ-ID</th><th>Status</th><th>Sjekkliste</th><th>Notat</th><th>Behandlet av</th><th></th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>
+    ${pageRows.length ? `<div class="stbl-wrap"><table class="stbl"><thead><tr><th>Gammel EPJ-ID</th><th>Status</th><th>Sjekkliste</th><th>Notat</th><th>Behandlet av</th><th></th></tr></thead><tbody>${pageRows.map(tr).join('')}</tbody></table></div>
       ${pager({side:S.doneSide, sider, total:all.length},'donePage')}`
       : '<p class="note-sm">Ingen ferdige migreringer funnet.</p>'}
   </div>`;
 }
 function logCard(){
-  const rows = S.logRows, q = S.logQ;
+  const entries = S.logRows, q = S.logQ;
   const users = (S.adminUsers||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,'nb'));
   const tr = l=>`<tr>
       <td class="rsub" style="white-space:nowrap">${esc(logTime(l.at))}</td>
@@ -1330,7 +1354,7 @@ function logCard(){
       <label class="logchk"><input type="checkbox" name="alle" ${q.alle?'checked':''}> Vis også administrative hendelser</label>
       <button class="btn sm primary" type="submit">Søk</button>
     </form>
-    ${!rows ? '<div class="skel" style="height:120px"></div>' : rows.length ? `<div class="stbl-wrap"><table class="stbl"><thead><tr><th>Tidspunkt</th><th>Gammel EPJ-ID</th><th>Medarbeider</th><th>Handling</th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>
+    ${!entries ? '<div class="skel" style="height:120px"></div>' : entries.length ? `<div class="stbl-wrap"><table class="stbl"><thead><tr><th>Tidspunkt</th><th>Gammel EPJ-ID</th><th>Medarbeider</th><th>Handling</th></tr></thead><tbody>${entries.map(tr).join('')}</tbody></table></div>
       ${pager(S.logPg,'logPage')}`
       : `<p class="note-sm">${S.logErr?esc(S.logErr):'Ingen hendelser funnet.'}</p>`}
   </div>`;
@@ -1405,8 +1429,8 @@ function adminView(){
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn ghost" data-act="impCancel">Avbryt</button><button class="btn primary" data-act="impGo" ${p.nye.length?'':'disabled'} style="flex:1">Importer ${fmt(p.nye.length)} brukere</button></div>
     </div>`;
   } else if (imp && imp.stage==='run'){
-    const pct = imp.total ? Math.round(100*(imp.done||0)/imp.total) : 0;
-    impHtml = imp.total ? `<div class="imp-run" role="status" aria-live="polite"><div class="imp-run-h"><span class="spin"></span><b>${esc(imp.label||'Importerer')} ${fmt(imp.done||0)} av ${fmt(imp.total)} brukere</b><span class="num">${pct} %</span></div><div class="imp-track"><span style="width:${pct}%"></span></div><p class="note-sm" style="margin:8px 0 0">Ikke lukk siden mens importen pågår.</p></div>`
+    const progress = imp.total ? Math.round(100*(imp.done||0)/imp.total) : 0;
+    impHtml = imp.total ? `<div class="imp-run" role="status" aria-live="polite"><div class="imp-run-h"><span class="spin"></span><b>${esc(imp.label||'Importerer')} ${fmt(imp.done||0)} av ${fmt(imp.total)} brukere</b><span class="num">${progress} %</span></div><div class="imp-track"><span style="width:${progress}%"></span></div><p class="note-sm" style="margin:8px 0 0">Ikke lukk siden mens importen pågår.</p></div>`
       : `<div style="margin-top:16px;display:flex;gap:12px;align-items:center"><span class="spin"></span><p class="sub" style="margin:0">${esc(imp.label||'Jobber…')}</p></div>`;
   } else if (imp && imp.stage==='done'){
     impHtml = importSummary(imp.sum);
@@ -1456,13 +1480,13 @@ function adminView(){
 function downloadSample(){
   if (typeof XLSX==='undefined'){ toast('Excel-leseren lastet ikke. Last siden på nytt.'); return; }
   const T = v=>({t:'s', v:String(v), z:'@'}); // tekstformat: bevarer ledende nuller i ID-er
-  const rows = [['Gammel EPJ-ID','Avdeling'],
+  const sample = [['Gammel EPJ-ID','Avdeling'],
     ['100234','Hjemmetjenesten Nord'], ['100235','Hjemmetjenesten Nord'], ['100241','Hjemmetjenesten Nord'],
     ['0100236','Hjemmetjenesten Sør'], ['0100252','Hjemmetjenesten Sør'], ['0100260','Hjemmetjenesten Sør'],
     ['A-20417','Sykehjem – Avdeling 1'], ['A-20418','Sykehjem – Avdeling 1'], ['A-20431','Sykehjem – Avdeling 1'],
     ['A-20502','Sykehjem – Avdeling 2'], ['A-20519','Sykehjem – Avdeling 2'],
     ['300777','Dagtilbud']];
-  const ws = XLSX.utils.aoa_to_sheet(rows.map((r,i)=>i===0?r:r.map(T)));
+  const ws = XLSX.utils.aoa_to_sheet(sample.map((r,i)=>i===0?r:r.map(T)));
   ws['!cols'] = [{wch:18},{wch:30}];
   const help = XLSX.utils.aoa_to_sheet([
     ['Slik fyller du ut arket'],
@@ -1481,11 +1505,11 @@ function downloadSample(){
 function importSummary(m){
   const ok = !m.error, rowsA = Object.entries(m.perAvd).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'nb'));
   const sec = m.ms<1000 ? 'under ett sekund' : `${Math.round(m.ms/100)/10} sekunder`.replace('.',',');
-  const kpi = (v,l,cls='') => `<div class="imp-k ${cls}"><div class="v num">${fmt(v)}</div><div class="l">${l}</div></div>`;
+  const sumKpi = (v,l,cls='') => `<div class="imp-k ${cls}"><div class="v num">${fmt(v)}</div><div class="l">${l}</div></div>`;
   const skip = m.finnes+m.skipped, rest = m.total-m.inserted-m.skipped;
   return `<div class="imp-sum ${ok?'ok':'err'}" role="status">
     <div class="imp-sum-h"><span class="imp-ic">${ok?IC.check:ICN.info}</span><div><b>${ok?`${fmt(m.inserted)} ${m.inserted===1?'bruker':'brukere'} importert`:'Importen stoppet underveis'}</b><div class="sub" style="margin:2px 0 0">${m.file?esc(m.file)+' · ':''}${ok?'ferdig på '+sec:esc(m.error)}</div></div></div>
-    <div class="imp-ks">${kpi(m.inserted,'Importert','good')}${kpi(Object.keys(m.perAvd).length,'Avdelinger berørt')}${m.nyeAvd.size?kpi(m.nyeAvd.size,'Nye avdelinger'):''}${skip?kpi(skip,'Fantes fra før (hoppet over)'):''}${m.dup?kpi(m.dup,'Duplikater i fila'):''}${m.tomme?kpi(m.tomme,'Tomme rader'):''}${!ok&&rest>0?kpi(rest,'Ikke importert','crit'):''}</div>
+    <div class="imp-ks">${sumKpi(m.inserted,'Importert','good')}${sumKpi(Object.keys(m.perAvd).length,'Avdelinger berørt')}${m.nyeAvd.size?sumKpi(m.nyeAvd.size,'Nye avdelinger'):''}${skip?sumKpi(skip,'Fantes fra før (hoppet over)'):''}${m.dup?sumKpi(m.dup,'Duplikater i fila'):''}${m.tomme?sumKpi(m.tomme,'Tomme rader'):''}${!ok&&rest>0?sumKpi(rest,'Ikke importert','crit'):''}</div>
     ${rowsA.length?`<div class="imp-tbl"><table><thead><tr><th>Avdeling</th><th class="r">Importert</th></tr></thead><tbody>${rowsA.map(([n,v])=>`<tr><td>${esc(n)}${m.nyeAvd.has(n)?' <span class="badge pagar">ny</span>':''}</td><td class="r num">${fmt(v)}</td></tr>`).join('')}</tbody></table></div>`:''}
     <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn primary" data-act="impAgain">${IC.upload} Importer en ny fil</button><button class="btn ghost" data-act="impClose">Lukk</button></div>
   </div>`;
@@ -1591,6 +1615,10 @@ async function createUser(form){
 }
 
 /* ================= hendelser (delegert – overlever oppdateringer) ================= */
+/* Knappene bærer data-sid (skjerm) eller data-uid (konto). */
+function screenOf(t){ return S.adminScreens?.find(v=>v.id===+t.dataset.sid); }
+function userOf(t){ return S.adminUsers?.find(x=>x.id===+t.dataset.uid); }
+function impReset(){ S.imp=null; render(); }
 const ACT = {
   next: ()=>nextBruker(),
   next2: ()=>{ closeCur(); nextBruker(); },
@@ -1602,7 +1630,7 @@ const ACT = {
   extend: async ()=>{ S.sheet=null; render(); if (S.cur!=null && await op(S.cur, 'extend')) toast('Reservert i 20 nye minutter'); },
   history: ()=>{ S.sheet=null; render(); if (S.cur!=null) showHistory(S.cur); },
   copy: ()=>{ const d=getCur(); S.sheet=null; render(); if (d) copyId(String(d.epjId)); },
-  noteOpen: ()=>{ S.sheet=null; S.noteOpen=true; render(); setTimeout(()=>{ const ta=$('#noteTa'); if(ta){ ta.focus(); ta.scrollIntoView({block:'center',behavior:'smooth'}); } },60); },
+  noteOpen: ()=>{ S.sheet=null; S.noteOpen=true; render(); focusNote(); },
   avdSheet: ()=>{ S.sheet='avd'; S.avdQ=''; render(); if (matchMedia('(pointer:fine)').matches) setTimeout(()=>$('#avdIn')?.focus(),80); },
   pickAvd: t=>{ S.avdFilter=t.dataset.avd; ls.set('avdFilter',S.avdFilter); S.sheet=null; haptic(); render(); },
   search: ()=>{ S.sheet='search'; S.search=''; render(); setTimeout(()=>$('#searchIn')?.focus(),80); },
@@ -1611,29 +1639,29 @@ const ACT = {
   noop: ()=>{},
   celeNext: ()=>endCelebration(),
   celeUndo: ()=>undoLast(),
-  scrShow: t=>{ const x = S.adminScreens?.find(v=>v.id===+t.dataset.sid); if (x) showScreenLink(x); },
+  scrShow: t=>{ const x = screenOf(t); if (x) showScreenLink(x); },
   scrAdd: async ()=>{
-    const name = await modal({title:'Ny infoskjerm', text:'Gi skjermen et navn så du kjenner den igjen, f.eks. «Resepsjon» eller «Kantina».', ok:'Opprett', input:'Navn på skjermen'});
-    if (name==null) return;
-    try{ const r = await api('POST','/api/screens',{name}); await loadScreens(); await showScreenLink(r.screen); }
+    const navn = await modal({title:'Ny infoskjerm', text:'Gi skjermen et navn så du kjenner den igjen, f.eks. «Resepsjon» eller «Kantina».', ok:'Opprett', input:'Navn på skjermen'});
+    if (navn==null) return;
+    try{ const r = await api('POST','/api/screens',{name:navn}); await loadScreens(); await showScreenLink(r.screen); }
     catch(e){ toast(e.message||'Kunne ikke opprette skjermen.'); }
   },
   scrRename: async t=>{
-    const x = S.adminScreens?.find(v=>v.id===+t.dataset.sid); if (!x) return;
-    const name = await modal({title:'Nytt navn', text:'', ok:'Lagre', input:'Navn på skjermen', value:x.name});
-    if (name==null || name.trim()===x.name) return;
-    try{ await api('PATCH',`/api/screens/${x.id}`,{name}); await loadScreens(); }
+    const x = screenOf(t); if (!x) return;
+    const navn = await modal({title:'Nytt navn', text:'', ok:'Lagre', input:'Navn på skjermen', value:x.name});
+    if (navn==null || navn.trim()===x.name) return;
+    try{ await api('PATCH',`/api/screens/${x.id}`,{name:navn}); await loadScreens(); }
     catch(e){ toast(e.message||'Kunne ikke endre navn.'); }
   },
   scrAllow: async t=>{
-    const x = S.adminScreens?.find(v=>v.id===+t.dataset.sid); if (!x) return;
+    const x = screenOf(t); if (!x) return;
     const v = await modal({title:`IP-begrensning for «${x.name}»`, text:'Bare disse IP-adressene eller nettverkene får åpne lenken, selv om noen har den. Skriv adresser adskilt med komma, f.eks. 192.168.2.0/24, 10.0.0.5. La feltet stå tomt for å tillate alle. Bak en omvendt proxy må serveren ha TRUST_PROXY satt, ellers ser den proxyens IP.', ok:'Lagre', input:'f.eks. 192.168.2.0/24', value:(x.allow||[]).join(', ')});
     if (v==null) return;
     try{ await api('PATCH',`/api/screens/${x.id}`,{allow:v}); await loadScreens(); toast(v.trim()?'IP-begrensning lagret.':'IP-begrensning fjernet.'); }
     catch(e){ toast(e.message||'Kunne ikke lagre.'); }
   },
   scrNew: async t=>{
-    const x = S.adminScreens?.find(v=>v.id===+t.dataset.sid); if (!x) return;
+    const x = screenOf(t); if (!x) return;
     if (!(await modal({title:`Ny lenke til «${x.name}»?`, text:'Den gamle lenken slutter å virke med en gang. Skjermen må åpnes på nytt med den nye lenken. Andre skjermer påvirkes ikke.', ok:'Lag ny lenke'}))) return;
     try{ const r = await api('POST',`/api/screens/${x.id}/rotate`,{}); await loadScreens(); await showScreenLink(r.screen); }
     catch(e){ toast(e.message||'Kunne ikke lage ny lenke.'); }
@@ -1643,7 +1671,7 @@ const ACT = {
     catch(e){ toast(e.message||'Kunne ikke sende.'); }
   },
   scrDel: async t=>{
-    const x = S.adminScreens?.find(v=>v.id===+t.dataset.sid); if (!x) return;
+    const x = screenOf(t); if (!x) return;
     if (!(await modal({title:`Slette «${x.name}»?`, text:'Lenken slutter å virke med en gang, og skjermen slutter å vise data. Andre skjermer påvirkes ikke.', ok:'Slett skjerm', danger:true}))) return;
     try{ await api('DELETE',`/api/screens/${x.id}`); await loadScreens(); toast('Skjermen er slettet.'); }
     catch(e){ toast(e.message||'Kunne ikke slette.'); }
@@ -1656,16 +1684,16 @@ const ACT = {
   myLogClear: ()=>{ S.myQ=''; S.mySide=1; loadMyLog(); render(); },
   qrScan: ()=>startScan(),
   theme: t=>{ setTheme(t.dataset.t); render(); },
-  themeToggle: ()=>{ const dark = getComputedStyle(document.documentElement).colorScheme === 'dark'; setTheme(dark ? 'light' : 'dark'); render(); },
+  themeToggle: ()=>{ setTheme(isDark() ? 'light' : 'dark'); render(); },
   dashMode: t=>{ S.dashMode=t.dataset.m; ls.set('dashMode',S.dashMode); S.dashDay=0; render(); },
   dayStep: t=>{ const d=+t.dataset.d; S.dashDay = d===0 ? 0 : Math.max(0, S.dashDay+d); render(); },
   sort: t=>{ S.sortAvd=t.dataset.sort; ls.set('sortAvd',S.sortAvd); render(); },
   reopen: t=>reopen(+t.dataset.reopen),
   fs: ()=>{ try{ const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); if (p && p.catch) p.catch(()=>toast('Fullskjerm er ikke tillatt her – trykk F11.')); }catch{ toast('Fullskjerm er ikke tillatt her – trykk F11.'); } },
-  impCancel: ()=>{ S.imp=null; render(); },
+  impCancel: impReset,
   impGo: ()=>runImport(),
-  impAgain: ()=>{ S.imp=null; render(); },
-  impClose: ()=>{ S.imp=null; render(); },
+  impAgain: impReset,
+  impClose: impReset,
   ckAdd: ()=>{ const l=readCkInputs(); l.push({id:'k'+Date.now().toString(36), tekst:''}); setCkDraft(l); setTimeout(()=>{const ins=document.querySelectorAll('[data-ck]'); ins[ins.length-1]?.focus();},30); },
   ckDel: t=>{ const l=readCkInputs(); l.splice(+t.dataset.i,1); setCkDraft(l); },
   ckUp: t=>{ const l=readCkInputs(); const i=+t.dataset.i; if(i>0){[l[i-1],l[i]]=[l[i],l[i-1]];} setCkDraft(l); },
@@ -1678,12 +1706,12 @@ const ACT = {
   uNew: ()=>{ S.newUserOpen = true; render(); setTimeout(()=>$('#nuName')?.focus(),30); },
   uNewClose: ()=>{ S.newUserOpen = false; render(); },
   uLink: async t=>{
-    const u = S.adminUsers?.find(x=>x.id===+t.dataset.uid); if (!u) return;
+    const u = userOf(t); if (!u) return;
     try{ const r = await api('POST',`/api/users/${u.id}/login-link`,{}); await showLoginLink(u, r); }
     catch(e){ toast(e.message||'Kunne ikke lage lenke.'); }
   },
   uPw: async t=>{
-    const u = S.adminUsers?.find(x=>x.id===+t.dataset.uid); if (!u) return;
+    const u = userOf(t); if (!u) return;
     const pw = await modal({title:`Nytt passord for ${u.name}`, text:'Personen blir logget ut på alle enheter og må logge inn med det nye passordet.', ok:'Lagre passord', input:'Minst 8 tegn', value:genPassword()});
     if (pw==null) return;
     if (pw.length<8){ toast('Passordet må ha minst 8 tegn.'); return; }
@@ -1691,7 +1719,7 @@ const ACT = {
     await modal({title:'Passord endret', text:`Brukernavn: ${u.username}\nNytt passord: ${pw}`, ok:'OK', cancel:null});
   },
   uActive: async t=>{
-    const u = S.adminUsers?.find(x=>x.id===+t.dataset.uid); if (!u) return;
+    const u = userOf(t); if (!u) return;
     if (u.active){
       const ok = await modal({title:`Deaktivere ${u.name}?`, text:'Personen logges ut og kan ikke logge inn igjen. Det de har gjort, beholdes i oversikten. Du kan aktivere kontoen igjen senere.', ok:'Deaktiver', danger:true});
       if (!ok) return;

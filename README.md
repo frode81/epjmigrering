@@ -143,9 +143,15 @@ sequenceDiagram
 ### Skjermbilder
 
 <p align="center">
-  <img src="docs/skjermbilder/migrer-mobil.png" alt="Migrer-visningen på mobil: sjekklisten for én bruker" width="260">
-  <img src="docs/skjermbilder/oversikt.png" alt="Statusoversikt med fremdrift per avdeling" width="520">
-  <img src="docs/skjermbilder/admin.png" alt="Admin: oppsett av sjekkliste" width="520">
+  <img src="docs/skjermbilder/migrer-mobil.png" alt="Migrer-visningen på mobil: sjekklisten for én bruker" width="340">
+</p>
+
+<p align="center">
+  <img src="docs/skjermbilder/oversikt.png" alt="Statusoversikt med fremdrift per avdeling" width="900">
+</p>
+
+<p align="center">
+  <img src="docs/skjermbilder/admin.png" alt="Admin: oppsett av sjekkliste" width="900">
 </p>
 
 Bildene bruker testdata. Avdelingsnavnene og EPJ-ID-ene er fiktive.

@@ -38,7 +38,7 @@ async function raw(method, path, cookie, body, headers = {}) {
 const ROUTES = [
   ['GET', '/api/state', 'leser'],
   ['GET', '/api/me/logg', 'leser'],
-  ['GET', '/api/export.csv', 'leser'],
+  ['GET', '/api/export.csv', 'admin'],
   ['POST', '/api/me/password', 'leser'],
   ['POST', '/api/next', 'medarbeider'],
   ['POST', '/api/brukere/1/claim', 'medarbeider'],

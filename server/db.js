@@ -3,13 +3,13 @@
 //   batch([[sql, params], …]) → resultater, atomisk (alt eller ingenting)
 //   backup() → { body, type, ext }
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { param, returnsRows } from './sql.js';
 
-const SCHEMA = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8');
-const param = (v) => (v === undefined || (typeof v === 'number' && !Number.isFinite(v)) ? null : typeof v === 'boolean' ? +v : v);
-const returnsRows = (sql) => /^\s*(SELECT|WITH|PRAGMA)\b/i.test(sql) || /\bRETURNING\b/i.test(sql);
+const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
 /** Eldre databaser (før skjemaet ble delt ut i migrations/) oppgraderes her, før skjemaet kjøres. */
 function upgradeLegacy(db) {
@@ -24,12 +24,34 @@ function upgradeLegacy(db) {
   if (hasTable('screens') && !hasCol('screens', 'allow')) db.exec("ALTER TABLE screens ADD COLUMN allow TEXT NOT NULL DEFAULT ''");
 }
 
+/**
+ * Kjører migrations/*.sql i navnerekkefølge, og hver fil bare én gang. Versjonene føres i schema_migrations
+ * (filnavnet uten .sql). Hver fil og registreringen kjøres i én transaksjon.
+ * Eldre databaser har ingen schema_migrations ennå: 0001 er idempotent, så den kjøres trygt og føres som kjørt.
+ */
+export function runMigrations(raw, dir = MIGRATIONS_DIR) {
+  raw.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY)');
+  const files = readdirSync(dir).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+  for (const f of files) {
+    const version = f.slice(0, -'.sql'.length);
+    // BEGIN IMMEDIATE låser databasen før sjekken, så to samtidige oppstarter ikke kjører samme fil begge.
+    raw.exec('BEGIN IMMEDIATE');
+    try {
+      if (!raw.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version)) {
+        raw.exec(readFileSync(join(dir, f), 'utf8'));
+        raw.prepare('INSERT INTO schema_migrations(version) VALUES (?)').run(version);
+      }
+      raw.exec('COMMIT');
+    } catch (e) { raw.exec('ROLLBACK'); throw e; }
+  }
+}
+
 export function openDb(file) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   const raw = new DatabaseSync(file);
   raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
-  upgradeLegacy(raw);
-  raw.exec(SCHEMA);
+  upgradeLegacy(raw); // må kjøres før migrasjonene, slik at 0001 ikke møter eldre tabeller uten nye kolonner
+  runMigrations(raw);
   // Eldre versjon hadde én felles skjermlenke i settings – flytt den til en egen skjerm.
   const old = raw.prepare("SELECT value FROM settings WHERE key = 'skjerm_token'").get();
   if (old) {

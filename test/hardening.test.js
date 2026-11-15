@@ -1,0 +1,123 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../server/db.js';
+import { LoginLimiter } from '../server/auth.js';
+import { startApp } from './helpers.js';
+
+let t, base;
+const S = {}; // cookie per bruker
+const ID = {}; // EPJ-ID -> rad-id
+
+async function raw(method, path, cookie, body) {
+  const h = {};
+  if (cookie) h.cookie = cookie;
+  if (method !== 'GET') h['content-type'] = 'application/json';
+  const r = await fetch(base + path, { method, headers: h, body: method !== 'GET' ? JSON.stringify(body ?? {}) : undefined });
+  const sc = r.headers.get('set-cookie');
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data, cookie: sc ? sc.split(';')[0] : null };
+}
+
+/** Leser en SSE-strøm til predikatet er oppfylt, eller til fristen er ute. Heng aldri. */
+async function readUntil(reader, pred, ms = 3000) {
+  const dec = new TextDecoder();
+  let text = '';
+  const end = Date.now() + ms;
+  while (!pred(text)) {
+    const left = end - Date.now();
+    if (left <= 0) break;
+    let timer;
+    const timeout = new Promise((res) => { timer = setTimeout(() => res(null), left); });
+    const chunk = await Promise.race([reader.read(), timeout]);
+    clearTimeout(timer);
+    if (!chunk || chunk.done) break;
+    text += dec.decode(chunk.value, { stream: true });
+  }
+  return text;
+}
+
+before(async () => {
+  t = await startApp(openDb(':memory:'));
+  base = t.base;
+  S.admin = (await raw('POST', '/api/setup', null, { username: 'koord', name: 'Koord', password: 'passord123' })).cookie;
+  for (const [username, role] of [['kari', 'medarbeider'], ['ola', 'medarbeider'], ['les', 'leser']]) {
+    assert.equal((await raw('POST', '/api/users', S.admin, { username, name: username, role, password: 'passord123' })).status, 200);
+    S[username] = (await raw('POST', '/api/login', null, { username, password: 'passord123' })).cookie;
+  }
+  assert.equal((await raw('POST', '/api/import', S.admin, { rows: [{ id: 'R-1', avd: 'A' }, { id: 'R-2', avd: 'A' }] })).status, 200);
+  for (const b of (await raw('GET', '/api/state', S.admin)).data.brukere) ID[b.epjId] = b.id;
+});
+after(() => t.close());
+
+test('CSV-eksport: bare koordinator, medarbeider og leser får 403', async () => {
+  assert.equal((await raw('GET', '/api/export.csv', S.admin)).status, 200);
+  assert.equal((await raw('GET', '/api/export.csv', S.kari)).status, 403);
+  assert.equal((await raw('GET', '/api/export.csv', S.les)).status, 403);
+});
+
+test('ferdigstilling krever reservasjon: uten å holde den gir 409, med den gir 200', async () => {
+  const r1 = ID['R-1'];
+  assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.kari, { status: 'ferdig' })).status, 409); // ledig rad
+  assert.equal((await raw('POST', `/api/brukere/${r1}/claim`, S.kari, {})).status, 200);
+  assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.ola, { status: 'ferdig' })).status, 409); // andres reservasjon
+  // Avkrysninger og notat lagret underveis beholdes når ferdigstillingen ikke sender dem på nytt
+  assert.equal((await raw('PATCH', `/api/brukere/${r1}`, S.kari, { sjekk: { k1: true }, notat: 'behold meg' })).status, 200);
+  assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.kari, { status: 'ferdig' })).status, 200);
+  const st = await raw('GET', '/api/state', S.kari);
+  const row = st.data.brukere.find((b) => b.id === r1);
+  assert.equal(row.status, 'ferdig');
+  assert.equal(row.notat, 'behold meg');
+  assert.equal(row.sjekk.k1, true);
+});
+
+test('frigi på en ferdig rad gir 409', async () => {
+  assert.equal((await raw('POST', `/api/brukere/${ID['R-1']}/release`, S.kari, {})).status, 409);
+});
+
+test('gjenåpne: rad som en annen jobber med gir 409; ferdig og ledig rad kan gjenåpnes', async () => {
+  const r2 = ID['R-2'];
+  assert.equal((await raw('POST', `/api/brukere/${r2}/claim`, S.ola, {})).status, 200);
+  assert.equal((await raw('POST', `/api/brukere/${r2}/reopen`, S.kari, {})).status, 409);
+  assert.equal((await raw('POST', `/api/brukere/${ID['R-1']}/reopen`, S.admin, {})).status, 200);
+});
+
+test('passordbytte: live-forbindelsen fra den andre økten avsluttes med logout', async () => {
+  assert.equal((await raw('POST', '/api/users', S.admin, { username: 'per', name: 'Per', role: 'medarbeider', password: 'passord123' })).status, 200);
+  const pA = (await raw('POST', '/api/login', null, { username: 'per', password: 'passord123' })).cookie;
+  const pB = (await raw('POST', '/api/login', null, { username: 'per', password: 'passord123' })).cookie;
+  const ac = new AbortController();
+  const es = await fetch(base + '/api/events', { headers: { cookie: pB }, signal: ac.signal });
+  assert.equal(es.status, 200);
+  const reader = es.body.getReader();
+  try {
+    assert.equal((await raw('POST', '/api/me/password', pA, { current: 'passord123', password: 'nyttpassord1' })).status, 200);
+    const text = await readUntil(reader, (s) => s.includes('"t":"logout"'));
+    assert.match(text, /"t":"logout"/);
+    assert.equal((await raw('GET', '/api/state', pB)).status, 401); // økten er borte
+  } finally { ac.abort(); }
+});
+
+test('innloggingsbegrensningen: når tabellen er full, avvises nye nøkler, men kjente telles videre', async (ctx) => {
+  const db = openDb(':memory:');
+  ctx.mock.method(Math, 'random', () => 0); // opprydding og flagg oppdateres ved hvert kall i denne testen
+  const lim = new LoginLimiter(db, 10, 15 * 60e3, 2);
+  assert.equal(await lim.take('10.0.0.1', 'a'), true);
+  assert.equal(await lim.take('10.0.0.1', 'b'), true); // tabellen er nå full (2 rader)
+  assert.equal(await lim.take('10.0.0.1', 'c'), false); // ny nøkkel: fail closed
+  assert.equal((await db.get('SELECT COUNT(*) n FROM rate_limits')).n, 2); // den nye nøkkelen ble ikke lagt til
+  assert.equal(await lim.take('10.0.0.1', 'a'), true); // kjent nøkkel teller videre
+  db.close();
+});
+
+test('innloggingsbegrensningen: full tabell med utløpte rader rydder opp, og nye nøkler slipper inn', async () => {
+  const db = openDb(':memory:');
+  const lim = new LoginLimiter(db, 10, 15 * 60e3, 2);
+  // To utløpte rader fyller tabellen, og flagget er satt fra en tidligere opprydding
+  await db.run('INSERT INTO rate_limits(key, n, until) VALUES (?, 5, ?), (?, 5, ?)', ['gammel1', 1, 'gammel2', 1]);
+  lim.full = true;
+  assert.equal(await lim.take('10.0.0.2', 'ny'), true); // ryddes først, så tillates
+  assert.equal(lim.full, false);
+  assert.equal((await db.get('SELECT COUNT(*) n FROM rate_limits')).n, 1);
+  db.close();
+});

@@ -20,11 +20,14 @@ function toScreen(msg) {
   }
 }
 
+// Første treff vinner, så rekkefølgen betyr noe: Edge og Opera sier også «Chrome», Chrome sier også «Safari», og iOS sier også «Mac OS X».
+const BROWSERS = [[/Edg\//, 'Edge'], [/OPR\/|Opera/, 'Opera'], [/Firefox\//, 'Firefox'], [/Chrome\/|CriOS/, 'Chrome'], [/Safari\//, 'Safari']];
+const SYSTEMS = [[/iPhone|iPad|iPod/, 'iOS'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS X|Macintosh/, 'macOS'], [/CrOS/, 'ChromeOS'], [/Linux/, 'Linux']];
+const firstMatch = (table, ua) => table.find(([re]) => re.test(ua))?.[1] || '';
+
 export const deviceOf = (ua) => {
   ua = String(ua || '');
-  const br = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
-  const os = /iPhone|iPad|iPod/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
-  return [br, os].filter(Boolean).join(' · ') || 'Ukjent enhet';
+  return [firstMatch(BROWSERS, ua), firstMatch(SYSTEMS, ua)].filter(Boolean).join(' · ') || 'Ukjent enhet';
 };
 
 const enc = new TextEncoder();
@@ -39,8 +42,10 @@ export class HubCore {
   }
 
   /* IP og enhet for åpne forbindelser vises kun for koordinator, og lagres bare i minnet. */
-  connect({ uid = null, screen = false, sid = null, ip = '', device = 'Ukjent enhet' }) {
-    const c = { uid, screen: !!screen, sid, ip: String(ip || '').replace(/^::ffff:/, ''), device, since: Date.now(), ctrl: null };
+  /* sess = hash av innloggingsøkten, slik at utlogging og passordbytte kan koble fra akkurat den økten.
+     until = når økten utløper. Forbindelsen lukkes da, og klienten kobler til på nytt og får 401 hvis økten er borte. */
+  connect({ uid = null, screen = false, sid = null, ip = '', device = 'Ukjent enhet', sess = null, until = null }) {
+    const c = { uid, screen: !!screen, sid, ip: String(ip || '').replace(/^::ffff:/, ''), device, since: Date.now(), ctrl: null, sess, until: until == null ? null : Number(until) };
     const stream = new ReadableStream({
       start: (ctrl) => {
         c.ctrl = ctrl;
@@ -71,7 +76,13 @@ export class HubCore {
   /** Ping hvert 25. sekund holder forbindelsene åpne gjennom proxyer. Timeren går bare mens noen er koblet til. */
   #beat() {
     if (this.clients.size && !this.timer) {
-      this.timer = setInterval(() => { for (const c of [...this.clients]) this.#write(c, `: ping ${Date.now()}\n\n`); }, 25000);
+      this.timer = setInterval(() => {
+        const now = Date.now();
+        for (const c of [...this.clients]) {
+          if (c.until != null && c.until < now) this.#end(c); // økten har utløpt
+          else this.#write(c, `: ping ${now}\n\n`);
+        }
+      }, 25000);
       this.timer.unref?.();
     } else if (!this.clients.size && this.timer) { clearInterval(this.timer); this.timer = null; }
   }
@@ -87,7 +98,10 @@ export class HubCore {
     }
   }
   /** Logg ut alle forbindelser for en bruker (konto deaktivert eller passord byttet). */
-  kick(uid) { for (const c of [...this.clients]) if (c.uid === uid) { this.#write(c, frame({ t: 'logout' })); this.#end(c); } }
+  /** except: hashen av økten som skal beholde forbindelsen (brukes ved passordbytte fra den økten selv). */
+  kick(uid, except = null) { for (const c of [...this.clients]) if (c.uid === uid && (except == null || c.sess !== except)) { this.#write(c, frame({ t: 'logout' })); this.#end(c); } }
+  /** Koble fra forbindelsene til én bestemt økt (utlogging). */
+  kickSession(sess) { if (sess == null) return; for (const c of [...this.clients]) if (c.sess === sess) { this.#write(c, frame({ t: 'logout' })); this.#end(c); } }
   /** Be en brukers åpne klienter hente /api/me på nytt (rolle endret). */
   me(uid) { for (const c of [...this.clients]) if (c.uid === uid) this.#write(c, frame({ t: 'me' })); }
   closeScreens(sid = null) { for (const c of [...this.clients]) if (c.screen && (sid == null || c.sid === sid)) this.#end(c); }

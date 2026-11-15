@@ -57,7 +57,7 @@ const S = {
   cur: ls.get('cur'), edit:null, busy:false,
   view:null, avdFilter: String(ls.get('avdFilter','*')), sheet:null, noteOpen:false, celebrate:null, search:'',
   sortAvd: ls.get('sortAvd','navn'),
-  logQ:{epj:'',user:'',alle:false}, myLog:undefined, myQ:'', mySide:1, myPg:null, logRows:undefined, logSide:1, logPg:null, logBusy:false, myLogBusy:false, admTab: ls.get('admTab','import'), dashMode: ls.get('dashMode','total'), dashDay: 0, screen:null, screenErr:'', adminScreens:undefined,
+  logQ:{epj:'',user:'',alle:false}, doneQ:{epj:'',status:'',user:''}, doneSide:1, myLog:undefined, myQ:'', mySide:1, myPg:null, logRows:undefined, logSide:1, logPg:null, logBusy:false, myLogBusy:false, admTab: ls.get('admTab','import'), dashMode: ls.get('dashMode','total'), dashDay: 0, screen:null, screenErr:'', adminScreens:undefined,
   stale:false, lastSnap:0, es:null,
   imp:null, lastDone:null,
   adminUsers:null, titleDraft:null, kontoMsg:null
@@ -1267,6 +1267,46 @@ function logDesc(l){
   if (l.handling==='gjenåpnet') return d.fra ? 'var '+d.fra : '';
   return Object.entries(d).map(([k,v])=>`${k}: ${Array.isArray(v)?v.join(', '):v}`).join(' · ');
 }
+/* ---- Ferdige migreringer (admin): alt som er markert ferdig eller avvik, med sjekkliste, notat, hvem og når ---- */
+const DONE_PAGE = 25;
+function doneRows(){
+  const q = S.doneQ, epj = q.epj.trim().toLowerCase();
+  return [...S.data.values()].filter(d=>(d.status==='ferdig'||d.status==='avvik')
+      && (!q.status || d.status===q.status)
+      && (!q.user || String(d.doneBy)===q.user)
+      && (!epj || String(d.epjId).toLowerCase().startsWith(epj)))
+    .sort((a,b)=>(b.doneAt||0)-(a.doneAt||0) || b.id-a.id);
+}
+function doneCard(){
+  const all = doneRows(), q = S.doneQ, items = checklist();
+  const sider = Math.max(1, Math.ceil(all.length/DONE_PAGE));
+  S.doneSide = Math.min(Math.max(1, S.doneSide), sider);
+  const rows = all.slice((S.doneSide-1)*DONE_PAGE, S.doneSide*DONE_PAGE);
+  const who = [...new Set([...S.data.values()].filter(d=>d.doneBy).map(d=>d.doneBy))].sort((a,b)=>name(a).localeCompare(name(b),'nb'));
+  const tr = d=>{
+    const hit = items.filter(i=>d.sjekk?.[i.id]), miss = items.filter(i=>!d.sjekk?.[i.id]);
+    return `<tr data-key="done-${d.id}">
+      <td><span class="num" style="font-weight:600">${esc(d.epjId)}</span><div class="rsub">${esc(avdName(d.avd))}</div></td>
+      <td>${badge(d.status)}</td>
+      <td style="white-space:normal;min-width:200px"><b style="font-weight:600">${hit.length}/${items.length}</b>${hit.length?`<div class="rsub">✓ ${hit.map(i=>esc(i.tekst)).join(', ')}</div>`:''}${miss.length?`<div class="rsub">Ikke krysset av: ${miss.map(i=>esc(i.tekst)).join(', ')}</div>`:''}</td>
+      <td style="white-space:pre-wrap;min-width:180px;max-width:360px">${d.notat?esc(d.notat):'<span class="rsub">–</span>'}</td>
+      <td>${esc(name(d.doneBy)||'Ukjent')}<div class="rsub">${esc(d.doneAt?logTime(d.doneAt):'')}</div></td>
+      <td><button class="btn sm ghost" data-act="reopenAdm" data-reopen="${d.id}">Legg tilbake</button></td></tr>`;
+  };
+  return `<div class="card pad">
+    <h2>Ferdige migreringer</h2>
+    <p class="sub" style="margin-top:-4px;line-height:1.6">Alle brukere som er markert ferdig eller med avvik: hva som er krysset av, notat, hvem som behandlet dem og når. «Legg tilbake» sender brukeren tilbake i køen for ny sjekk. Avkrysninger og notat beholdes, og gjenåpningen logges.</p>
+    <form class="logf" data-form="doneFilter">
+      <input class="input" name="epj" placeholder="Gammel EPJ-ID (begynner med)" value="${esc(q.epj)}" autocomplete="off" aria-label="Gammel EPJ-ID">
+      <select class="input" name="status" aria-label="Status"><option value="">Ferdig og avvik</option><option value="ferdig" ${q.status==='ferdig'?'selected':''}>Bare ferdige</option><option value="avvik" ${q.status==='avvik'?'selected':''}>Bare avvik</option></select>
+      <select class="input" name="user" aria-label="Behandlet av"><option value="">Alle medarbeidere</option>${who.map(u=>`<option value="${u}" ${String(u)===String(q.user)?'selected':''}>${esc(name(u))}</option>`).join('')}</select>
+      <button class="btn sm primary" type="submit">Søk</button>
+    </form>
+    ${rows.length ? `<div class="stbl-wrap"><table class="stbl"><thead><tr><th>Gammel EPJ-ID</th><th>Status</th><th>Sjekkliste</th><th>Notat</th><th>Behandlet av</th><th></th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>
+      ${pager({side:S.doneSide, sider, total:all.length},'donePage')}`
+      : '<p class="note-sm">Ingen ferdige migreringer funnet.</p>'}
+  </div>`;
+}
 function logCard(){
   const rows = S.logRows, q = S.logQ;
   const users = (S.adminUsers||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,'nb'));
@@ -1367,8 +1407,8 @@ function adminView(){
   }
   const items = checklist();
   const tittel = S.titleDraft ?? S.config?.tittel ?? '';
-  const tab = ['users','import','oppsett','infoskjerm','logg','eksport'].includes(S.admTab) ? S.admTab : 'import';
-  const TABS = [['users','Medarbeidere'],['import','Import'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi']];
+  const tab = ['users','import','ferdige','oppsett','infoskjerm','logg','eksport'].includes(S.admTab) ? S.admTab : 'import';
+  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi']];
   const body = {
     users: `${usersCard()}`,
     import: `<div>
@@ -1390,6 +1430,7 @@ function adminView(){
       </div>
     </div>
     </div>`,
+    ferdige: doneCard(),
     infoskjerm: screenCard(),
     logg: logCard(),
     eksport: `<div>
@@ -1602,6 +1643,8 @@ const ACT = {
     catch(e){ toast(e.message||'Kunne ikke slette.'); }
   },
   admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); render(); },
+  donePage: t=>{ S.doneSide += +t.dataset.d; render(); },
+  reopenAdm: async t=>{ const d=S.data.get(+t.dataset.reopen); if(!d) return; if (await modal({title:'Legge tilbake for ny sjekk?', text:`${d.epjId} (${ST_LABEL[d.status].toLowerCase()}, behandlet av ${name(d.doneBy)||'ukjent'}) settes tilbake i køen som «Gjenstår». Avkrysninger og notat beholdes.`, ok:'Legg tilbake', cancel:'Avbryt'})) await reopen(d.id); },
   logPage: t=>{ S.logSide = Math.max(1, S.logSide + +t.dataset.d); loadLog(); },
   myLogPage: t=>{ S.mySide = Math.max(1, S.mySide + +t.dataset.d); loadMyLog(); },
   myLogClear: ()=>{ S.myQ=''; S.mySide=1; loadMyLog(); render(); },
@@ -1668,6 +1711,7 @@ const FORM = {
   setup: f=>submitAuth('setup', f),
   password: f=>submitPassword(f),
   newUser: f=>createUser(f),
+  doneFilter: f=>{ const d=new FormData(f); S.doneQ={epj:String(d.get('epj')||''), status:String(d.get('status')||''), user:String(d.get('user')||'')}; S.doneSide=1; render(); },
   logFilter: f=>{ const d=new FormData(f); S.logQ={epj:String(d.get('epj')||''), user:String(d.get('user')||''), alle:d.get('alle')==='on'}; S.logSide=1; S.logRows=undefined; loadLog(); render(); },
   myLogFilter: f=>{ S.myQ=String(new FormData(f).get('epj')||''); S.mySide=1; S.myLog=undefined; loadMyLog(); render(); }
 };

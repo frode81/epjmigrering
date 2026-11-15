@@ -1,6 +1,6 @@
 // Cloudflare Workers + D1. Se README («Cloudflare Workers og D1»). Docker bruker ikke denne fila.
 {
-  "name": "epj-migrering",
+  "name": "epjmigrering",
   "main": "server/worker.js",
   "compatibility_date": "2026-07-01",
   "compatibility_flags": ["nodejs_compat"],

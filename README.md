@@ -5,12 +5,159 @@ Excel-liste med gamle EPJ-ID-er og avdeling. Medarbeiderne henter én og én bru
 mobil), huker av sjekklisten og markerer **Ferdig** eller **Avvik**. En live oversikt viser
 fremdrift, også på storskjerm uten innlogging.
 
+## Om verktøyet
+
+EPJ-migrering er et lite internt verktøy som hjelper en kommune med å flytte brukere fra gammelt til
+nytt journalsystem (EPJ), én bruker om gangen. Verktøyet holder oversikt over hvem som er ferdig,
+hvem som jobber med hvem, og hvilke avvik som må følges opp. Det erstatter ikke journalsystemet og
+flytter ikke selve journaldataene.
+
+**Hva lagres i verktøyet:**
+
+- **Fra importlisten:** gammel EPJ-ID og avdelingsnavn. Listen lastes opp av koordinator.
+- **Underveis:** status (gjenstår / pågår / ferdig / avvik), avkryssing av sjekklisten, og
+  fritekstnotater.
+- **Brukerkontoer:** navn og brukernavn til de som bruker verktøyet, samt en logg over hvem som gjorde hva.
+
+Verktøyet lagrer **ikke** pasientnavn, fødselsnummer eller journalinnhold, men notatfeltet kan
+brukes feil. Derfor skal det aldri skrives personidentifiserende opplysninger i notatene.
+
+> **Personvern: vurder selv om og hvordan verktøyet skal brukes.** Behandlingen av EPJ-ID-er er
+> personopplysninger, selv om de ikke er direkte navn. Før bruk bør dere avklare behandlingsgrunnlag,
+> formål, hvem som får tilgang, hvor lenge data skal lagres, og om dere trenger en
+> personvernkonsekvensvurdering (DPIA) eller avtale med databehandler. Vurderingen er ansvaret til
+> den enkelte virksomheten og er ikke gjort i dette prosjektet.
+
+**Anbefalt oppsett:** Kjør verktøyet som Docker-container på en server som IKT-avdelingen
+kontrollerer, i et nettverk der bare de som skal bruke verktøyet har tilgang. Brannmur og
+nettverksregler, HTTPS-proxy og innloggingskrav bør settes av IKT. Se [Docker](#docker) og
+[Sikkerhet](#sikkerhet).
+
+### Slik fungerer migreringen
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Gjenstår: Import (Excel)
+    Gjenstår --> Pågår: Hent neste bruker (20 min reservasjon)
+    Pågår --> Gjenstår: Legg tilbake i køen / reservasjon utløper
+    Pågår --> Ferdig: Ferdig
+    Pågår --> Avvik: Avvik (notat påkrevd)
+    Avvik --> Gjenstår: Gjenåpne
+    Ferdig --> [*]
+    Avvik --> [*]
+```
+
+En medarbeider reserverer én bruker av gangen. Reservasjonen varer i 20 minutter og kan forlenges.
+Blir den ikke brukt, går brukeren automatisk tilbake i køen, så to personer ikke jobber med samme bruker.
+
+### Teknisk oppbygging
+
+Appen er én kodebase med to driftsformer. Forretningslogikken (`server/app.js`) er den samme. Det
+som skiller dem, er databasen, live-oppdateringene og de statiske filene.
+
+```mermaid
+flowchart LR
+    subgraph Klient["Nettleser / mobil / infoskjerm"]
+        UI["public/app.js<br/>(ren JavaScript, ingen rammeverk)"]
+    end
+
+    subgraph Docker["Docker / Node.js"]
+        N["server/index.js<br/>Hono + @hono/node-server"]
+        SQ[("SQLite-fil<br/>/data")]
+        SSE1["SSE i prosessen<br/>(hub.js)"]
+    end
+
+    subgraph CF["Cloudflare Workers"]
+        W["server/worker.js<br/>Hono"]
+        D1[("D1-database")]
+        DO["Durable Object Hub<br/>(SSE)"]
+        AS["ASSETS<br/>dist/public"]
+    end
+
+    UI -- "HTTPS / JSON" --> N
+    UI -- "HTTPS / JSON" --> W
+    N --> SQ
+    N --> SSE1
+    SSE1 -. "sanntid" .-> UI
+    W --> D1
+    W --> DO
+    DO -. "sanntid" .-> UI
+    W --> AS
+    N -. "statiske filer" .-> UI
+```
+
+| Del | Fil | Ansvar |
+|---|---|---|
+| Kjerne | `server/app.js` | API-ruter, roller, reservasjon, import, eksport, sikkerhetskopi |
+| Innlogging | `server/auth.js` | Passord (scrypt), sesjoner, engangslenker, innloggingsbegrensning |
+| Kryptering | `server/vault.js` | Notater og loggdetaljer krypteres med AES-256-GCM (`DATA_KEY`) |
+| Database | `server/db.js` / `server/d1.js` | Samme grensesnitt mot SQLite og D1 |
+| Sanntid | `server/hub.js` | Server-Sent Events til alle åpne skjermer og brukere |
+| Skjema | `migrations/0001_init.sql` | Felles databaseskjema for begge driftsformer |
+| Klient | `public/app.js`, `public/styles.css` | Hele brukergrensesnittet, uten byggesteg for Docker |
+
+Datamodellen består av fem hovedtabeller. Hver bruker i importlisten får én rad i `brukere`,
+og hver handling skrives i `logg`:
+
+```mermaid
+erDiagram
+    avdelinger ||--o{ brukere : "tilhører"
+    users ||--o{ brukere : "reserverer / fullfører"
+    users ||--o{ logg : "gjør"
+    brukere ||--o{ logg : "har historikk"
+    users ||--o{ sessions : "har"
+    users ||--o{ login_tokens : "har"
+
+    avdelinger { int id string navn }
+    brukere { int id string epj_id int avd_id string status string sjekk string notat int claim_by int claim_until }
+    users { int id string username string role bool active }
+    logg { int id int at string handling string epj_id }
+    sessions { string token_hash int expires_at }
+    login_tokens { string token_hash int expires_at }
+```
+
+Notater og loggdetaljer lagres kryptert. Sesjonstokener og engangslenker lagres bare som
+SHA-256-hash. Infoskjermer får bare anonymiserte data, uten EPJ-ID og notater.
+
+Et vanlig kall, for eksempel når medarbeideren henter neste bruker:
+
+```mermaid
+sequenceDiagram
+    actor M as Medarbeider
+    participant K as Nettleser
+    participant A as API (app.js)
+    participant D as Database
+    participant S as Sanntid (SSE)
+
+    M->>K: Trykker «Hent neste bruker»
+    K->>A: POST /api/next
+    A->>D: Reserver første ledige (20 min)
+    D-->>A: Bruker
+    A->>D: Skriv logg
+    A-->>K: Bruker (EPJ-ID, sjekkliste)
+    A->>S: Oppdater oversikt og skjermer
+    S-->>K: Ny fremdrift
+```
+
+### Skjermbilder
+
+<p align="center">
+  <img src="docs/skjermbilder/migrer-mobil.png" alt="Migrer-visningen på mobil: sjekklisten for én bruker" width="260">
+  <img src="docs/skjermbilder/oversikt.png" alt="Statusoversikt med fremdrift per avdeling" width="520">
+  <img src="docs/skjermbilder/admin.png" alt="Admin: oppsett av sjekkliste" width="520">
+</p>
+
+Bildene bruker testdata. Avdelingsnavnene og EPJ-ID-ene er fiktive.
+
+---
+
 Appen har egen innlogging og kan kjøres på to måter, med samme kode og samme database-skjema:
 
 - **Docker / Node.js** med en SQLite-fil (ingen byggesteg).
 - **Cloudflare Workers** med **D1**-database og en Durable Object for live-oppdateringer.
 
-**Innhold:** [Kom i gang](#kom-i-gang) · [Docker](#docker) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) · [Roller](#roller) ·
+**Innhold:** [Om verktøyet](#om-verktøyet) · [Kom i gang](#kom-i-gang) · [Docker](#docker) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) · [Roller](#roller) ·
 [Infoskjermer](#infoskjermer-uten-innlogging) · [Konfigurasjon](#konfigurasjon) ·
 [Sikkerhet](#sikkerhet) · [Driftssjekkliste](#driftssjekkliste) ·
 [Backup](#backup-og-gjenoppretting) · [Utvikling](#utvikling)

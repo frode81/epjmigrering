@@ -18,7 +18,7 @@ export { parseAllow } from './ip.js';
 export const CLAIM_MS = 20 * 60 * 1000; // reservasjon av en bruker: 20 min
 const MAX_BRUKERE = 50000;
 const MAX_BODY = 1024 * 1024;
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const lcAscii = (s) => s.replace(/[A-Z]/g, (ch) => ch.toLowerCase()); // som SQLite sin COLLATE NOCASE: bare A–Z
 
 /** Sett headere på et svar. Svar hentet med fetch() (statiske filer, Durable Object) har uforanderlige headere, så da lages en kopi. */
@@ -111,7 +111,7 @@ export async function createApp(db, opts = {}) {
 
   // Sesjon
   app.use('/api/*', async (c, next) => {
-    const tok = parseCookies(c.req.header('cookie'))[COOKIE];
+    const tok = parseCookies(c.req.header('cookie'))[cookieName];
     c.set('user', null);
     if (tok) {
       const h = tokenHash(tok);
@@ -126,9 +126,11 @@ export async function createApp(db, opts = {}) {
     return next();
   });
 
+  // Med HTTPS brukes __Host--prefikset: nettleseren godtar da bare cookien hvis den er Secure, på Path=/ og uten Domain.
+  const cookieName = secureCookie ? '__Host-' + COOKIE : COOKIE;
   const cookieAttrs = `Path=/; HttpOnly; SameSite=Lax${secureCookie ? '; Secure' : ''}`;
-  const setCookie = (c, tok) => c.header('Set-Cookie', `${COOKIE}=${tok}; ${cookieAttrs}; Max-Age=${SESSION_MS / 1000}`, { append: true });
-  const clearCookie = (c) => c.header('Set-Cookie', `${COOKIE}=; ${cookieAttrs}; Max-Age=0`, { append: true });
+  const setCookie = (c, tok) => c.header('Set-Cookie', `${cookieName}=${tok}; ${cookieAttrs}; Max-Age=${SESSION_MS / 1000}`, { append: true });
+  const clearCookie = (c) => c.header('Set-Cookie', `${cookieName}=; ${cookieAttrs}; Max-Age=0`, { append: true });
   async function startSession(c, uid) {
     const tok = newToken(), now = Date.now();
     await db.batch([
@@ -227,12 +229,13 @@ export async function createApp(db, opts = {}) {
 
   /* ---------------- infoskjermer (egen lenke per skjerm, uten innlogging) ---------------- */
   const hashEq = (a, b) => { const x = Buffer.from(tokenHash(a), 'hex'), y = Buffer.from(tokenHash(b), 'hex'); return x.length === y.length && timingSafeEqual(x, y); };
+  const tokOf = (r) => { try { return vault.dec(r.token); } catch { return ''; } }; // én ødelagt rad skal ikke felle alle skjermer
   const notFoundScreen = () => new HttpError(404, 'Skjermlenken er ugyldig eller slått av.', 'not_found');
   async function screenGuard(c) {
     const ip = ipOf(c);
     if (!(await limiter.take(ip, 'skjerm'))) throw tooMany('For mange forsøk. Vent litt og prøv igjen.');
     const got = String(c.req.param('token') || '');
-    const scr = got.length >= 20 && got.length <= 100 ? (await db.all('SELECT * FROM screens ORDER BY id')).find((r) => hashEq(got, r.token)) : null;
+    const scr = got.length >= 20 && got.length <= 100 ? (await db.all('SELECT * FROM screens ORDER BY id')).find((r) => hashEq(got, tokOf(r))) : null;
     // Feil IP gir samme svar som feil lenke, så ingen får bekreftet at lenken finnes.
     if (!scr || !ipAllowed(scr.allow, ip)) throw notFoundScreen();
     await limiter.ok(ip, 'skjerm'); // vellykket oppslag nullstiller telleren, slik at skjermer som oppdaterer ofte ikke blir sperret
@@ -255,7 +258,7 @@ export async function createApp(db, opts = {}) {
   // Administrasjon (kun koordinator)
   const screenOut = (r, presence) => {
     const conns = presence.screens[r.id] || [];
-    return { id: r.id, name: r.name, token: r.token, allow: r.allow ? r.allow.split(',') : [], created_at: r.created_at, last_seen: conns.length ? Date.now() : r.last_seen, online: conns.length > 0, conns };
+    return { id: r.id, name: r.name, token: vault.dec(r.token), allow: r.allow ? r.allow.split(',') : [], created_at: r.created_at, last_seen: conns.length ? Date.now() : r.last_seen, online: conns.length > 0, conns };
   };
   const screenName = (v) => {
     const n = String(v ?? '').trim().replace(/\s+/g, ' ');
@@ -272,7 +275,7 @@ export async function createApp(db, opts = {}) {
   app.post('/api/screens', auth, admin, async (c) => {
     const name = screenName(bodyOf(c).name);
     if ((await db.get('SELECT COUNT(*) n FROM screens')).n >= 30) throw conflict('Maks 30 skjermer.');
-    const { lastId: id } = await db.run('INSERT INTO screens(name, token, created_at) VALUES (?, ?, ?)', [name, newToken(), Date.now()]);
+    const { lastId: id } = await db.run('INSERT INTO screens(name, token, created_at) VALUES (?, ?, ?)', [name, vault.enc(newToken()), Date.now()]);
     await logEvent(c.get('user').id, null, 'infoskjerm opprettet', { id, name });
     return screenJson(c, id);
   });
@@ -294,7 +297,7 @@ export async function createApp(db, opts = {}) {
   app.post('/api/screens/:id/refresh', auth, admin, async (c) => c.json({ sent: await hub.refresh((await screenById(c.req.param('id'))).id) }));
   app.post('/api/screens/:id/rotate', auth, admin, async (c) => {
     const r = await screenById(c.req.param('id'));
-    await db.run('UPDATE screens SET token = ? WHERE id = ?', [newToken(), r.id]);
+    await db.run('UPDATE screens SET token = ? WHERE id = ?', [vault.enc(newToken()), r.id]);
     await hub.closeScreens(r.id); // gammel lenke slutter å virke med en gang
     await logEvent(c.get('user').id, null, 'infoskjerm fikk ny lenke', { id: r.id, name: r.name });
     return screenJson(c, r.id);
@@ -477,7 +480,7 @@ export async function createApp(db, opts = {}) {
   const decLog = (v) => { try { return v ? JSON.parse(vault.dec(v)) : null; } catch { return { feil: 'Kunne ikke dekrypteres' }; } };
   app.get('/api/brukere/:id/logg', auth, async (c) => {
     const rows = await db.all('SELECT at, user_id, handling, detaljer FROM logg WHERE epj_id = (SELECT epj_id FROM brukere WHERE id = ?) ORDER BY at DESC, id DESC LIMIT 100', [Number(c.req.param('id'))]);
-    return c.json({ logg: rows.map((r) => ({ at: r.at, userId: r.user_id, handling: r.handling, detaljer: r.detaljer ? JSON.parse(vault.dec(r.detaljer)) : null })) });
+    return c.json({ logg: rows.map((r) => ({ at: r.at, userId: r.user_id, handling: r.handling, detaljer: decLog(r.detaljer) })) });
   });
 
   // Logg med sidetall. where/args bygges av kallerne; EPJ-ID søkes som prefiks, og % og _ er ikke jokertegn.
@@ -571,7 +574,9 @@ export async function createApp(db, opts = {}) {
 
   // Full sikkerhetskopi. Kun koordinator. Inneholder passord-hasher, så innloggingsøkter, ubrukte innloggingslenker
   // og skjermlenker holdes utenfor kopien. Docker: SQLite-fil. Cloudflare D1: SQL-fil med INSERT-setninger.
-  app.get('/api/backup', auth, admin, async (c) => {
+  // Nedlastinger skriver en loggrad. Nettleseren sender cookien også ved navigasjon fra andre nettsteder (SameSite=Lax), så slike kall avvises.
+  const notCrossSite = (c, next) => (c.req.header('sec-fetch-site') === 'cross-site' ? Promise.reject(new HttpError(403, 'Ugyldig opprinnelse.', 'forbidden')) : next());
+  app.get('/api/backup', auth, admin, notCrossSite, async (c) => {
     const b = await db.backup();
     await logEvent(c.get('user').id, null, 'sikkerhetskopi lastet ned');
     return c.body(b.body, 200, {
@@ -581,7 +586,7 @@ export async function createApp(db, opts = {}) {
     });
   });
 
-  app.get('/api/export.csv', auth, async (c) => {
+  app.get('/api/export.csv', auth, notCrossSite, async (c) => {
     const [us, avd, cfg, rows] = await Promise.all([userNames(), avdMap(), config(), db.all('SELECT * FROM brukere ORDER BY rad')]);
     const names = Object.fromEntries(us.map((u) => [u.id, u.name]));
     const items = cfg.sjekkliste;

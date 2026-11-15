@@ -63,19 +63,6 @@ export function parseCookies(header) {
 export class LoginLimiter {
   constructor(db, max = 10, windowMs = 15 * 60e3) { this.db = db; this.max = max; this.windowMs = windowMs; }
   key(ip, user) { return tokenHash(ip + '|' + String(user || '').toLowerCase()); }
-  async blocked(ip, user) {
-    const e = await this.db.get('SELECT n, until FROM rate_limits WHERE key = ?', [this.key(ip, user)]);
-    return !!e && Date.now() <= e.until && e.n >= this.max;
-  }
-  async fail(ip, user) {
-    const now = Date.now();
-    await this.db.run(
-      `INSERT INTO rate_limits(key, n, until) VALUES (?, 1, ?)
-       ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until < ? THEN 1 ELSE n + 1 END, until = CASE WHEN until < ? THEN excluded.until ELSE until END`,
-      [this.key(ip, user), now + this.windowMs, now, now]);
-    // Rydd utløpte oppføringer av og til, så tabellen holder seg liten selv om noen prøver tusenvis av brukernavn.
-    if (Math.random() < 0.02) await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
-  }
   /** Teller et forsøk atomisk FØR det trege passordsjekket, slik at parallelle forsøk ikke slipper forbi grensen. Returnerer false når grensen er nådd. Kall ok() ved vellykket innlogging. */
   async take(ip, user) {
     const now = Date.now();

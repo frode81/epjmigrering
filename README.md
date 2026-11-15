@@ -219,13 +219,13 @@ enheter som er godkjent for dette.
 
 ### Innlogging og sesjoner
 - Passord hashes med **scrypt** (salt per passord), minst 8 tegn. Passord og tokens sammenlignes i konstant tid, og ukjente brukernavn gir samme svar og omtrent samme svartid som feil passord.
-- Sesjoner er tilfeldige 256-bit tokens i en `HttpOnly`, `SameSite=Lax` cookie (`Secure` med `COOKIE_SECURE=1`). Bare **SHA-256 av tokenet** lagres i databasen. De varer 14 dager med glidende utløp, og et nytt token utstedes ved hver innlogging.
+- Sesjoner er tilfeldige 256-bit tokens i en `HttpOnly`, `SameSite=Lax` cookie (med `COOKIE_SECURE=1` også `Secure`, og cookien heter da `__Host-epjmig_sid`, som nettleseren bare godtar fra nøyaktig dette nettstedet; ved bytte til HTTPS må alle logge inn på nytt). Bare **SHA-256 av tokenet** lagres i databasen. De varer 14 dager med glidende utløp, og et nytt token utstedes ved hver innlogging.
 - Deaktivering eller nytt passord logger kontoen ut på alle enheter umiddelbart og avslutter åpne live-forbindelser. Når du bytter eget passord, logges de andre enhetene ut.
 - **Engangslenke/QR for innlogging:** 256-bit token, virker én gang, utløper etter 24 timer, erstattes av en ny lenke og slettes ved deaktivering eller nytt passord. Tokenet ligger i URL-fragmentet (`#inn=…`) som aldri sendes til serveren, fjernes fra adressefeltet med en gang, og bare SHA-256 av det lagres. QR-koden lages i nettleseren.
 - Rate-limiting i minnet: maks 10 feil per IP og brukernavn per 15 minutter for innlogging, innloggingslenker, bytte av passord og skjermlenker. Tabellen har en øvre grense, så den ikke kan fylle minnet.
 
 ### Kryptering av notater
-Sett `DATA_KEY` (eller `DATA_KEY_FILE`) så krypteres **notater og historikkdetaljer** i databasen med
+Sett `DATA_KEY` (eller `DATA_KEY_FILE`) så krypteres **notater, historikkdetaljer og skjermlenkene** i databasen med
 AES-256-GCM. Nøkkelen ligger bare på serveren, aldri i databasen, så en stjålet databasefil,
 sikkerhetskopi eller disk/volum ikke gir tilgang til notatene uten nøkkelen.
 
@@ -237,7 +237,7 @@ docker run … -e DATA_KEY="…" …   # eller -v /sti/nokkel:/run/secrets/datak
 - Sjekk at krypteringen er på: ved oppstart skal det **ikke** komme feilmelding, og i databasen
   starter notatene med `enc:v1:` (`sqlite3 data/epj-migrering.sqlite "select notat from brukere where notat <> '' limit 1"`; i Docker ligger databasen i volumet som `/data/epj-migrering.sqlite`).
 - Bytte av nøkkel (rotasjon) støttes ikke i appen ennå. Behold nøkkelen så lenge databasen brukes.
-- Slås kryptering på i en database som allerede har notater, krypteres de eksisterende ved oppstart, og gammel klartekst fjernes fra ubrukte sider og loggfila.
+- Slås kryptering på i en database som allerede har notater eller skjermer, krypteres de eksisterende ved oppstart, og gammel klartekst fjernes fra ubrukte sider og loggfila.
 - Appen **nekter å starte** hvis databasen er kryptert og nøkkelen mangler eller er feil, så notater ikke blir uleselige eller overskrevet ved en inkurie.
 - **Mister du nøkkelen, er notatene borte for godt.** Oppbevar den i en passordbehandler eller hemmelighetslager, og bruk samme nøkkel ved gjenoppretting av en sikkerhetskopi.
 - Ikke kryptert: EPJ-ID-er, avdelinger, status og tidspunkter (trengs for oppslag, sortering og oversikt), og passord-hasher (er allerede hashet). EPJ-ID-er alene er ikke knyttet til navn i appen.

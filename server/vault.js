@@ -59,6 +59,7 @@ export async function openVault(db, key) {
   const stmts = [];
   for (const r of await db.all("SELECT id, notat FROM brukere WHERE notat <> ''")) if (!r.notat.startsWith(PREFIX)) stmts.push(['UPDATE brukere SET notat = ? WHERE id = ?', [vault.enc(r.notat), r.id]]);
   for (const r of await db.all("SELECT id, detaljer FROM logg WHERE detaljer IS NOT NULL AND detaljer <> ''")) if (!r.detaljer.startsWith(PREFIX)) stmts.push(['UPDATE logg SET detaljer = ? WHERE id = ?', [vault.enc(r.detaljer), r.id]]);
+  for (const r of await db.all("SELECT id, token FROM screens")) if (!r.token.startsWith(PREFIX)) stmts.push(['UPDATE screens SET token = ? WHERE id = ?', [vault.enc(r.token), r.id]]);
   for (let i = 0; i < stmts.length; i += 400) await db.batch(stmts.slice(i, i + 400));
   await db.run('INSERT INTO settings(key, value) VALUES (?, ?)', [CHECK_KEY, JSON.stringify(vault.enc(CHECK_TEXT))]);
   // Fjern gammel klartekst som ellers blir liggende i ubrukte sider og loggfila (WAL). Bare relevant for SQLite-filer.

@@ -530,3 +530,46 @@ test('DATA_KEY: notater krypteres i databasen, og feil nøkkel stopper oppstart'
   await assert.rejects(() => makeApp(db2, { dataKey: '' }), /ikke satt/);
   await assert.rejects(() => makeApp(openDb(':memory:'), { dataKey: 'for-kort' }), /32 byte/);
 });
+
+test('herding: __Host--cookie med HTTPS, CSP uten inline <style>, cross-site-nedlasting avvises, skjermlenker krypteres', async () => {
+  const key = Buffer.alloc(32, 5).toString('base64');
+  const db2 = openDb(':memory:');
+  const t = await startApp(db2, { dataKey: key, secureCookie: true });
+  try {
+    const login = await fetch(t.base + '/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'adm', name: 'Adm', password: 'passord123' }) });
+    const sc = login.headers.get('set-cookie');
+    assert.match(sc, /^__Host-epjmig_sid=/);
+    assert.match(sc, /; Secure/); assert.match(sc, /Path=\//); assert.doesNotMatch(sc, /Domain=/);
+    const ck = sc.split(';')[0];
+    const get = (p, h = {}) => fetch(t.base + p, { headers: { cookie: ck, ...h } });
+    const me = await (await get('/api/me')).json();
+    assert.equal(me.user.username, 'adm', 'cookien med prefiks gir innlogging');
+
+    const csp = (await get('/api/me')).headers.get('content-security-policy');
+    assert.match(csp, /style-src 'self';/); assert.match(csp, /style-src-attr 'unsafe-inline'/);
+
+    for (const p of ['/api/backup', '/api/export.csv']) {
+      assert.equal((await get(p, { 'sec-fetch-site': 'cross-site' })).status, 403, p);
+      assert.equal((await get(p, { 'sec-fetch-site': 'same-origin' })).status, 200, p);
+      assert.equal((await get(p)).status, 200, p);
+    }
+
+    // skjermlenke: krypteres i databasen, men virker som før og vises til koordinator
+    const post = (p, body) => fetch(t.base + p, { method: 'POST', headers: { 'content-type': 'application/json', cookie: ck }, body: JSON.stringify(body ?? {}) });
+    const scr = (await (await post('/api/screens', { name: 'Resepsjon' })).json()).screen;
+    assert.ok(scr.token.length >= 20);
+    assert.ok(db2.raw.prepare('SELECT token FROM screens').get().token.startsWith('enc:v1:'));
+    assert.equal((await fetch(t.base + '/api/screen/' + scr.token)).status, 200);
+    const rot = (await (await post(`/api/screens/${scr.id}/rotate`)).json()).screen;
+    assert.notEqual(rot.token, scr.token);
+    assert.equal((await fetch(t.base + '/api/screen/' + scr.token)).status, 404);
+    assert.equal((await fetch(t.base + '/api/screen/' + rot.token)).status, 200);
+
+    // ødelagt loggrad gir ikke 500
+    await post('/api/import', { rows: [{ id: 'L-1', avd: 'A' }] });
+    const id = (await (await get('/api/state')).json()).brukere[0].id;
+    await post(`/api/brukere/${id}/claim`);
+    db2.raw.prepare("UPDATE logg SET detaljer = 'enc:v1:ødelagt' WHERE detaljer IS NOT NULL").run();
+    assert.equal((await get(`/api/brukere/${id}/logg`)).status, 200);
+  } finally { t.close(); }
+});

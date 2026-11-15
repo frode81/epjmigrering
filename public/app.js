@@ -3,6 +3,7 @@
 const ROLE_LABEL = {admin:'Koordinator', medarbeider:'Medarbeider', leser:'Kun lesing'};
 const ROLE_HELP = {admin:'Kan importere, endre oppsett og administrere kontoer', medarbeider:'Kan migrere brukere', leser:'Ser status, f.eks. storskjerm'};
 const IC = {
+  logout:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6a2 2 0 00-2 2v12a2 2 0 002 2h3"/><path d="M16 8l4 4-4 4M20 12H9"/></svg>',
   mig:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M9 12l2 2 4-4"/></svg>',
   dash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   adm:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
@@ -244,7 +245,7 @@ async function nextBruker(){
   try{
     const r = await api('POST','/api/next',{avd:S.avdFilter, exclude:S.cur});
     if (r.bruker){ applyRows([r.bruker]); openRow(r.bruker.id); }
-    else { closeCur(); toast(r.busy ? 'Alle ledige er tatt akkurat nå – prøv igjen.' : 'Ingen flere brukere å migrere her 🎉'); }
+    else { closeCur(); toast(r.busy ? 'Alle ledige er tatt akkurat nå – prøv igjen.' : 'Ingen flere brukere å migrere her.'); }
   } catch(e){ handleWriteErr(e); }
   finally { S.busy=false; render(); }
 }
@@ -521,7 +522,7 @@ function authView(){
   const err = S.authErr ? `<div class="err" role="alert">${esc(S.authErr)}</div>` : '';
   if (S.setupNeeded) return `<div class="auth fade" data-key="v-setup"><div class="card">
     <div class="logo">${IC.logo}</div>
-    <h1>Velkommen 👋</h1>
+    <h1>Førstegangsoppsett</h1>
     <p class="sub">Første gang verktøyet startes: opprett kontoen til koordinatoren. Du kan legge til medarbeidere etterpå under <b>Admin</b>.</p>
     <form data-form="setup" autocomplete="on">${err}
       <div class="field"><label for="sName">Fullt navn</label><input class="input" id="sName" name="name" data-keep required autocomplete="name"></div>
@@ -643,11 +644,13 @@ function kontoView(){
   const hist = S.myLog;
   const hrow = l=>`<tr><td class="rsub" style="white-space:nowrap">${esc(logTime(l.at))}</td><td><span class="num" style="font-weight:600">${esc(l.epjId)}</span></td><td>${esc(LOG_LABEL[l.handling]||l.handling)}${logDesc(l)?`<div class="rsub log-d">${esc(logDesc(l))}</div>`:''}</td></tr>`;
   return `<div class="adm fade konto-grid" data-key="v-konto">
-    <div class="konto-side"><div class="card pad">
-      <div style="display:flex;align-items:center;gap:14px"><div class="avatar" style="width:52px;height:52px;font-size:18px">${esc(initials(me.name))}</div>
-        <div class="grow"><div style="font-weight:700;font-size:18px">${esc(me.name)}</div><div class="sub">${esc(me.username)} · ${esc(ROLE_LABEL[me.role]||me.role)}</div></div></div>
-      <p class="note-sm" style="margin:14px 0 0">${esc(ROLE_HELP[me.role]||'')}. Du har behandlet <b>${fmt(mineTotal)}</b> brukere.</p>
-      <button class="btn ghost" data-act="logout" style="margin-top:14px;width:100%">Logg ut</button>
+    <div class="konto-side"><div class="card pad prof">
+      <div class="prof-head"><div class="avatar prof-av">${esc(initials(me.name))}</div>
+        <div class="grow"><div class="prof-name">${esc(me.name)}</div><div class="prof-user">${esc(me.username)}</div></div>
+        <span class="badge ny">${esc(ROLE_LABEL[me.role]||me.role)}</span></div>
+      <dl class="prof-stat"><div><dt>Behandlet av deg</dt><dd class="num">${fmt(mineTotal)}</dd></div></dl>
+      <p class="note-sm" style="margin:0">${esc(ROLE_HELP[me.role]||'')}.</p>
+      <button class="btn prof-out" data-act="logout">${IC.logout} Logg ut</button>
     </div>
     <div class="card pad">
       <h2>Utseende</h2>
@@ -687,9 +690,8 @@ async function logout(){
   setLive('','Ikke innlogget'); location.hash=''; render();
 }
 
-/* ---------- bekreftelse + oppmuntring etter «Ferdig» ---------- */
+/* ---------- bekreftelse etter «Ferdig» ---------- */
 const CELEBRATE_MS = 2400;
-function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
 function buildCelebration(status, d, id){
   const all = rows(), t = now();
   const scopeKey = S.avdFilter;
@@ -706,27 +708,19 @@ function buildCelebration(status, d, id){
   let title, msg, big=false;
   if (status==='avvik'){
     title = 'Avvik registrert';
-    msg = pick(['Takk for at du flagget det – det blir fulgt opp.', 'Godt fanget! Avviket er sendt til oppfølging.', 'Notert. Bra at det ble oppdaget nå og ikke senere.']);
+    msg = 'Avviket er sendt til oppfølging.';
   } else if (left===0){
-    title = scopeKey==='*' ? 'Alt er migrert! 🎉' : 'Avdelingen er ferdig! 🎉'; big = true;
-    msg = scopeKey==='*' ? 'Siste bruker er på plass. Fantastisk innsats av hele teamet!' : `Alle brukerne ${where} er migrert. Velg en ny avdeling for å fortsette.`;
+    title = scopeKey==='*' ? 'Alle brukere er migrert' : 'Avdelingen er ferdig'; big = true;
+    msg = scopeKey==='*' ? 'Siste bruker er registrert.' : `Alle brukerne ${where} er migrert. Velg en ny avdeling for å fortsette.`;
   } else if (crossed){
-    title = `${crossed} % passert! 🎯`; big = true;
-    msg = `Bare ${fmt(left)} igjen ${where}. ${crossed>=75?'Innspurten er i gang!':'Dere er godt i gang!'}`;
+    title = `${crossed} % behandlet`; big = true;
+    msg = `${fmt(left)} igjen ${where}.`;
   } else if (mine % 10 === 0){
-    title = `${mine} i dag – sterkt! 💪`; big = true;
-    msg = `Bare ${fmt(left)} igjen ${where}.`;
-  } else if (left <= 10){
-    title = 'Ferdig!';
-    msg = left===1 ? `Bare én igjen ${where} – den siste!` : `Bare ${fmt(left)} igjen ${where} – innspurt!`;
+    title = `${mine} registrert i dag`; big = true;
+    msg = `${fmt(left)} igjen ${where}.`;
   } else {
-    title = pick(['Ferdig!','Bra jobba!','Sånn, ja!','Den sitter!','Flott!']);
-    msg = pick([
-      `Bare ${fmt(left)} igjen ${where}.`,
-      `${fmt(left)} igjen ${where} – du er i flytsonen.`,
-      `Én til på plass. ${fmt(left)} igjen ${where}.`,
-      `${Math.floor(p1)} % er behandlet ${where}. ${fmt(left)} igjen.`
-    ]);
+    title = 'Registrert';
+    msg = left===1 ? `Én igjen ${where}.` : `${fmt(left)} igjen ${where}. ${Math.floor(p1)} % er behandlet.`;
   }
   return {key:'c'+t, status, epjId:d.epjId, title, msg, big, left, mine, pct:p1, until:t+CELEBRATE_MS};
 }
@@ -741,12 +735,9 @@ function endCelebration(){ clearTimeout(celebrateT); if (!S.celebrate) return; S
 function celebrateView(){
   const c = S.celebrate; if (!c) return '';
   const ok = c.status==='ferdig';
-  const conf = ok ? Array.from({length:c.big?22:12}, (_,i)=>{ const a = (i/(c.big?22:12))*Math.PI*2 + Math.random()*.4; const r = 70 + Math.random()*(c.big?70:40); const col = ['var(--good)','var(--accent)','var(--warn)','#8fd18f'][i%4];
-    return `<i style="--x:${Math.cos(a)*r}px;--y:${Math.sin(a)*r}px;background:${col};animation-delay:${.12+Math.random()*.1}s"></i>`; }).join('') : '';
   return `<div class="cele ${ok?'ok':'av'}" data-act="celeNext" data-key="${c.key}" role="status" aria-live="polite">
     <div class="cele-in">
-      <div class="cele-badge"><div class="conf">${conf}</div>
-        ${ok ? `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg>` : `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M26 15v14M26 36.5v.5"/></svg>`}</div>
+      <div class="cele-badge">        ${ok ? `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg>` : `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M26 15v14M26 36.5v.5"/></svg>`}</div>
       <div class="cele-id">${esc(c.epjId)}</div>
       <h2 class="cele-t">${esc(c.title)}</h2>
       <p class="cele-m">${esc(c.msg)}</p>
@@ -872,7 +863,7 @@ function curView(d, t){
     ${warn}
     <ul class="checks">${items.map(i=>`<li><button class="check ${e.sjekk[i.id]?'on':''}" data-act="check" data-k="${esc(i.id)}"><span class="box">${IC.check}</span><span class="t">${esc(i.tekst)}</span></button></li>`).join('')}</ul>
     <div class="note">${showNote
-      ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea>`
+      ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
       : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
   </article>`;
 }
@@ -942,7 +933,7 @@ const scrolly = p => p.fixed ? '' : ' scrolly';
 const fillRows = (p, mk) => p.pages>1 ? Array.from({length:p.size-p.items.length}, mk).join('') : '';
 setInterval(()=>{ if (!rotWanted || document.hidden || S.view!=='dashboard') return; const k = Math.floor(Date.now()/ROTATE_MS); if (k!==rotTick){ rotTick=k; schedule(); } }, 1000);
 
-/* ---------- feiring på oversikten når noen fullfører en bruker ---------- */
+/* ---------- varsel på oversikten når noen fullfører en bruker ---------- */
 const isDone = r => r.status==='ferdig' || r.status==='avvik';
 function doneIn(avd){ let n=0, t=0; for (const r of S.data.values()){ if (avd!=null && String(r.avd)!==avd) continue; t++; if (isDone(r)) n++; } return {n, t}; }
 let dcT = null;
@@ -955,7 +946,7 @@ function dashCelebrate(fresh, b0, avd0){
   const stats = `${fmt(b1.n)} av ${fmt(b1.t)} behandlet · ${Math.floor(pct(b1.n,b1.t))} %`;
   const active = S.dc && S.dc.until>Date.now() ? S.dc : null;
   let c;
-  if (all) c = {kind:'big', title:'Alle brukere er behandlet! 🎉', msg:`${fmt(b1.t)} av ${fmt(b1.t)} er ferdig eller har avvik.`};
+  if (all) c = {kind:'big', title:'Alle brukere er behandlet!', msg:`${fmt(b1.t)} av ${fmt(b1.t)} er ferdig eller har avvik.`};
   else if (avdDone.length) c = {kind:'big', title:`${avdDone.map(avdName).join(' og ')} er ferdig!`, msg:`Alle brukere i ${avdDone.length>1?'avdelingene':'avdelingen'} er behandlet.`};
   else if (pctUp) c = {kind:'big', title:`${step(b1)*10} % behandlet!`, msg:'Fortsett det gode arbeidet.'};
   else if (active && active.kind==='big') return;
@@ -980,7 +971,7 @@ function dashCelebrate(fresh, b0, avd0){
 
 /* fyrverkeri på canvas: lett, uten biblioteker. Flere kall mens det pågår forlenger showet. */
 const FW = {cv:null, cx:null, parts:[], rockets:[], queue:[], raf:0, last:0, w:0, h:0, dpr:1};
-const FW_COLORS = ['#34c759','#2f7de1','#ffb020','#ff5a7a','#b36bff','#ffffff','#5ee0d0'];
+const FW_COLORS = ['#3fae7a','#6fb1e0','#e0a43a','#ffffff','#5ee0d0','#9cc9ea'];
 function fireworks(bursts, spanMs){
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
   const t = performance.now();

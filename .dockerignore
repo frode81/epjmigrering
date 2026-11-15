@@ -10,3 +10,4 @@ Dockerfile
 .dev.vars
 dist
 .wrangler
+nokkel.txt

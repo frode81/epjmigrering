@@ -12,7 +12,7 @@
     if (v==='light' || v==='dark') root.dataset.theme = v; else delete root.dataset.theme;
     const isDark = v==='dark' || (v!=='light' && !!(dark && dark.matches));
     const meta = document.getElementById('themeMeta');
-    if (meta) meta.content = isDark ? '#0d0d0d' : '#f4f4f1';
+    if (meta) meta.content = isDark ? '#0e1319' : '#f3f5f7';
   }
   window.themePref = stored;
   window.setTheme = function(v){

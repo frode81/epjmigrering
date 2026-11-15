@@ -6,6 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
 
+  // Wrangler lager dist/public selv før `deploy` og `dev`, så Cloudflare-bygg (Workers Builds) trenger ingen egen byggekommando.
+  "build": { "command": "npm run build" },
+
   // Statiske filer ligger i dist/public (laget av `npm run build`). Worker kjører først, så IP-begrensning og sikkerhetsheadere gjelder alt.
   "assets": {
     "directory": "./dist/public",

@@ -5,10 +5,12 @@ Excel-liste med gamle EPJ-ID-er og avdeling. Medarbeiderne henter én og én bru
 mobil), huker av sjekklisten og markerer **Ferdig** eller **Avvik**. En live oversikt viser
 fremdrift, også på storskjerm uten innlogging.
 
-Appen er en selvstendig Node.js-tjeneste med SQLite-database og egen innlogging. Det er ingen
-byggesteg og ingen eksterne tjenester utover nettfonter fra Google Fonts.
+Appen har egen innlogging og kan kjøres på to måter, med samme kode og samme database-skjema:
 
-**Innhold:** [Kom i gang](#kom-i-gang) · [Docker](#docker) · [Bruk](#bruk) · [Roller](#roller) ·
+- **Docker / Node.js** med en SQLite-fil (ingen byggesteg).
+- **Cloudflare Workers** med **D1**-database og en Durable Object for live-oppdateringer.
+
+**Innhold:** [Kom i gang](#kom-i-gang) · [Docker](#docker) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) · [Roller](#roller) ·
 [Infoskjermer](#infoskjermer-uten-innlogging) · [Konfigurasjon](#konfigurasjon) ·
 [Sikkerhet](#sikkerhet) · [Driftssjekkliste](#driftssjekkliste) ·
 [Backup](#backup-og-gjenoppretting) · [Utvikling](#utvikling)
@@ -64,6 +66,53 @@ docker run -d --name epj-migrering --restart unless-stopped \
 docker exec -it epj-migrering node --disable-warning=ExperimentalWarning server/cli.js brukernavn "Fullt navn" passord123
 ```
 
+## Cloudflare Workers og D1
+
+Samme app kjører på Workers. Forskjellene er bare *hvor* databasen, live-forbindelsene og de statiske filene ligger:
+
+| | Docker / Node | Cloudflare |
+|---|---|---|
+| Database | SQLite-fil (`DB_FILE`) | D1 (binding `DB`) |
+| Skjema | `migrations/0001_init.sql` kjøres ved oppstart | `migrations/0001_init.sql` med `wrangler d1 migrations apply` |
+| Live-oppdateringer (SSE) | i prosessen | Durable Object `Hub` (binding `HUB`) |
+| Statiske filer | `public/` + `node_modules` | `dist/public` (bygges med `npm run build`) |
+| Klientens IP | socket (+ `TRUST_PROXY`) | `CF-Connecting-IP` (`TRUST_PROXY` brukes ikke) |
+| Kryptering | `DATA_KEY` / `DATA_KEY_FILE` | `DATA_KEY` som Worker-secret |
+| Sikkerhetskopi | SQLite-fil | SQL-fil med `INSERT`-setninger |
+
+**Første gangs oppsett:**
+
+```bash
+npm ci
+npx wrangler login
+npm run cf:deploy                              # bygger, deployer (oppretter D1-databasen i EU første gang) og kjører migreringer
+openssl rand -base64 32 | npx wrangler secret put DATA_KEY   # lagre nøkkelen også et trygt sted
+```
+
+D1-databasen opprettes automatisk med `jurisdiction: "eu"` i `wrangler.jsonc`, så dataene lagres bare i EU. Jurisdiksjonen kan ikke endres etterpå. Sett `DATA_KEY` rett etter første deploy, før noen legger inn data.
+
+Åpne adressen Wrangler skriver ut og opprett koordinator-kontoen **med en gang** (se
+[Kom i gang](#kom-i-gang)). `ALLOW_IPS` kan settes i `wrangler.jsonc` under `vars` for å åpne
+appen bare for kontorets nett. Egne domener og Cloudflare Access settes opp i Cloudflare-panelet.
+
+**Lokalt:** `npm run cf:dev` bygger, lager en lokal D1 og starter `wrangler dev`. Lag `.dev.vars`
+med `DATA_KEY=…` og `COOKIE_SECURE=0` (lokal utvikling går over http).
+
+**Oppdateringer:** `npm run cf:deploy` igjen. Nye migreringer legges som nye filer i `migrations/`
+(`0002_….sql`), aldri ved å endre en som allerede er kjørt.
+
+**Gode å vite på Cloudflare**
+- Passord hashes med scrypt, som bruker mer enn de 10 ms CPU-tid gratisplanen gir per forespørsel.
+  Bruk **Workers Paid**.
+- Åpne live-forbindelser holdes av én Durable Object, som regnes som aktiv så lenge noen har appen
+  åpen. For et lite team er det ubetydelig, men det er ikke gratis hele døgnet.
+- D1 har ingen transaksjoner på tvers av setninger. Appen bruker derfor enkeltsetninger og
+  «compare-and-set», slik at to medarbeidere aldri får samme bruker (testet med samtidige kall).
+- `/healthz` finnes ikke på Workers. Feil oppsett (feil `DATA_KEY`, ugyldig `ALLOW_IPS` eller
+  migreringer som ikke er kjørt) gir 503 med forklaringen i Workers-loggen, ikke i svaret.
+- Sikkerhetskopi: «Last ned sikkerhetskopi» i appen gir en `.sql`-fil (data, uten økter og
+  skjermlenker). Hele databasen kan også eksporteres med `npx wrangler d1 export DB --remote --output=backup.sql`.
+
 ## Bruk
 
 1. **Admin → Import:** last opp Excel/CSV og velg kolonnene for gammel EPJ-ID og avdeling.
@@ -104,7 +153,9 @@ Det må alltid finnes minst én aktiv koordinator. Serveren avviser endringer so
 
 ### Glemt passord og første koordinator
 
-En koordinator kan sette nytt passord under Admin → Medarbeidere. Fra serveren:
+En koordinator kan sette nytt passord under Admin → Medarbeidere. På Cloudflare finnes ingen
+kommandolinje mot serveren; opprett første koordinator via siden, og bruk en annen koordinators
+konto for å tilbakestille passord. Med Docker/Node kan det gjøres fra serveren:
 
 ```bash
 npm run create-admin -- brukernavn "Fullt navn" nyttPassord123
@@ -137,13 +188,13 @@ oversikten live uten innlogging.
 
 ## Konfigurasjon
 
-Miljøvariabler:
+Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`, `TZ` under `vars` i `wrangler.jsonc` og `DATA_KEY` som secret):
 
 | Variabel | Standard | Beskrivelse |
 |---|---|---|
 | `PORT` | `3000` | Port serveren lytter på |
 | `HOST` | `0.0.0.0` | Adresse serveren binder til |
-| `DB_FILE` | `./data/epj-migrering.sqlite` (Docker: `/data/epj-migrering.sqlite`) | Sti til SQLite-fila |
+| `DB_FILE` | `./data/epj-migrering.sqlite` (Docker: `/data/epj-migrering.sqlite`) | Sti til SQLite-fila (kun Docker/Node) |
 | `COOKIE_SECURE` | – | `1` når appen nås over HTTPS. Setter `Secure` på cookien og slår på HSTS |
 | `TRUST_PROXY` | – | Antall proxyer foran appen (f.eks. `1`). Se advarsel under |
 | `ALLOW_IPS` | – | Kommaseparert liste med IP-er/nettverk (f.eks. `192.168.0.0/16,10.0.0.5`). Alle andre får 404 på hele appen |
@@ -209,14 +260,14 @@ docker run … -e DATA_KEY="…" …   # eller -v /sti/nokkel:/run/secrets/datak
 - IP-adresse og enhet for åpne forbindelser holdes bare i minnet, vises bare for koordinator, og lagres ikke eller tas med i sikkerhetskopi.
 
 ### Avhengigheter
-Tre direkte avhengigheter: `express`, `qrcode-generator` og `xlsx` (SheetJS 0.20.3, hentet fra
+Direkte avhengigheter: `hono` (og `@hono/node-server` for Docker/Node), `qrcode-generator`, `jsqr` og `xlsx` (SheetJS 0.20.3, hentet fra
 SheetJS sitt eget CDN siden den ikke publiseres til npm, og servert lokalt fra appen).
 `npm audit --omit=dev` gir 0 kjente sårbarheter. Kjør den regelmessig, og bygg imaget på nytt
 for å få sikkerhetsoppdateringer i Node og basisimaget.
 
 ### Kjente begrensninger
 - Ingen tofaktorinnlogging. Beskytt appen med nettverkstilgang (`ALLOW_IPS`, VPN eller brannmur) hvis den skal nås utenfor interne nett.
-- Rate-limiting ligger i minnet og nullstilles ved omstart.
+- Innloggingsbegrensningen (10 feil per IP/brukernavn per 15 min) ligger i databasen, så den gjelder også etter omstart og på tvers av Cloudflare-instanser.
 - Notater lagres i klartekst hvis `DATA_KEY` ikke er satt (se Kryptering av notater). EPJ-ID-er og status lagres alltid i klartekst. Bruk diskkryptering på serveren/volumet.
 - En sikkerhetskopi inneholder passord-hasher og notater (krypterte hvis `DATA_KEY` er satt). Behandle den som sensitiv.
 - Førstegangsoppsettet er åpent til første koordinator er opprettet.
@@ -253,24 +304,33 @@ For nginx: `proxy_buffering off;` og `proxy_read_timeout 1h;`.
 sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
 ```
 
-- **Gjenoppretting:** stopp appen, legg sikkerhetskopien på stedet for `DB_FILE` (i Docker: i volumet som `/data/epj-migrering.sqlite`), og start igjen med samme `DATA_KEY` hvis kryptering er brukt. Skjermlenker må lages på nytt, og brukerne må logge inn på nytt.
+- **Cloudflare D1:** «Last ned sikkerhetskopi» gir en `.sql`-fil. Gjenopprett i en tom database der migreringene er kjørt: `npx wrangler d1 execute DB --remote --file=backup.sql`, med samme `DATA_KEY`. D1 har også Time Travel (`npx wrangler d1 time-travel info DB`).
+- **Gjenoppretting (Docker):** stopp appen, legg sikkerhetskopien på stedet for `DB_FILE` (i Docker: i volumet som `/data/epj-migrering.sqlite`), og start igjen med samme `DATA_KEY` hvis kryptering er brukt. Skjermlenker må lages på nytt, og brukerne må logge inn på nytt.
 
 ## Utvikling
 
 ```bash
-npm run dev     # restarter ved filendringer
-npm test        # API-tester (node:test) mot en database i minnet
+npm run dev      # Docker/Node: restarter ved filendringer
+npm test         # API-tester (node:test) mot en database i minnet
+npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
 ```
 
 ```
 server/
-  index.js   oppstart
-  app.js     Express-app: innlogging, API, live-oppdateringer, skjermer
-  db.js      SQLite-skjema og migreringer
-  auth.js    passord-hashing, tokens, innloggingsbegrensning
+  app.js     Hono-app (Web-standard Request/Response): innlogging, API, skjermer. Felles for begge driftsformer
+  index.js   oppstart for Docker/Node (@hono/node-server, SQLite, statiske filer)
+  worker.js  oppstart for Cloudflare (D1, Durable Object `Hub`, assets)
+  db.js      SQLite-adapter (node:sqlite)   d1.js  D1-adapter. Samme asynkrone grensesnitt
+  hub.js     live-forbindelser (SSE) og anonymisering for skjermer
+  ip.js      ALLOW_IPS og klient-IP     static.js / vendor.js  statiske filer for Node
+  errors.js, defaults.js
+  auth.js    passord-hashing, tokens, innloggingsbegrensning (i databasen)
   vault.js   kryptering av notater i databasen (DATA_KEY)
   cli.js     opprett/tilbakestill koordinator
 public/
   index.html, styles.css, app.js   klienten (ingen byggesteg)
+migrations/  database-skjema (brukes av både D1 og SQLite)
+scripts/build-assets.js   samler statiske filer for Cloudflare
+wrangler.jsonc            Cloudflare-oppsett
 test/api.test.js
 ```

@@ -1,5 +1,6 @@
-// Opprett eller tilbakestill en koordinator-konto fra kommandolinjen.
+// Opprett eller tilbakestill en koordinator-konto fra kommandolinjen (Docker/Node).
 //   npm run create-admin -- <brukernavn> "<Fullt navn>" <passord>
+// For Cloudflare D1: opprett første koordinator via siden (se README).
 import { openDb } from './db.js';
 import { hashPassword, validatePassword, validateUsername } from './auth.js';
 
@@ -13,13 +14,15 @@ if (err) { console.error(err); process.exit(1); }
 
 const db = openDb(process.env.DB_FILE || './data/epj-migrering.sqlite');
 const pw = await hashPassword(password);
-const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+const existing = await db.get('SELECT id FROM users WHERE username = ?', [username]);
 if (existing) {
-  db.prepare(`UPDATE users SET name = ?, pw = ?, role = 'admin', active = 1 WHERE id = ?`).run(name, pw, existing.id);
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existing.id);
+  await db.batch([
+    [`UPDATE users SET name = ?, pw = ?, role = 'admin', active = 1 WHERE id = ?`, [name, pw, existing.id]],
+    ['DELETE FROM sessions WHERE user_id = ?', [existing.id]],
+  ]);
   console.log(`Oppdaterte ${username} – nå aktiv koordinator med nytt passord.`);
 } else {
-  db.prepare(`INSERT INTO users(username, name, pw, role, active, created_at) VALUES (?, ?, ?, 'admin', 1, ?)`).run(username, name, pw, Date.now());
+  await db.run(`INSERT INTO users(username, name, pw, role, active, created_at) VALUES (?, ?, ?, 'admin', 1, ?)`, [username, name, pw, Date.now()]);
   console.log(`Opprettet koordinator ${username}.`);
 }
 db.close();

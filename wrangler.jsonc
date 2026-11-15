@@ -1,0 +1,38 @@
+// Cloudflare Workers + D1. Se README («Cloudflare Workers og D1»). Docker bruker ikke denne fila.
+{
+  "name": "epj-migrering",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+
+  // Statiske filer ligger i dist/public (laget av `npm run build`). Worker kjører først, så IP-begrensning og sikkerhetsheadere gjelder alt.
+  "assets": {
+    "directory": "./dist/public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "epj-migrering",
+      // Ingen database_id: `wrangler deploy` oppretter databasen automatisk første gang, i EU-jurisdiksjon (data lagres bare i EU).
+      // Jurisdiksjonen kan ikke endres etter opprettelse.
+      "jurisdiction": "eu",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+
+  // DATA_KEY er en hemmelighet: `npx wrangler secret put DATA_KEY` (lokalt: .dev.vars).
+  "vars": {
+    "TZ": "Europe/Oslo",
+    "COOKIE_SECURE": "1", // «0» bare for lokal utvikling over http
+    "ALLOW_IPS": ""       // f.eks. "192.0.2.0/24, 203.0.113.5" – tom = åpen for alle
+  },
+  "observability": { "enabled": true }
+}

@@ -7,3 +7,6 @@ test
 .dockerignore
 Dockerfile
 *.md
+.dev.vars
+dist
+.wrangler

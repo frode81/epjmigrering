@@ -1,18 +1,16 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
-import { createApp } from '../server/app.js';
+import { makeApp, startApp } from './helpers.js';
 
-let server, base, db;
+let main, base, db;
 
 before(async () => {
   db = openDb(':memory:');
-  const app = createApp(db);
-  await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
-  base = `http://127.0.0.1:${server.address().port}`;
-  server.on('close', () => app.close());
+  main = await startApp(db);
+  base = main.base;
 });
-after(() => { server.closeAllConnections?.(); server.close(); });
+after(() => main.close());
 
 /** Liten klient som holder på cookien sin. */
 function client() {
@@ -188,7 +186,7 @@ test('revisjonslogg: eldre database får EPJ-ID fylt ut i loggen', async () => {
       INSERT INTO logg(at, bruker_id, handling) VALUES (1, 7, 'reservert');`);
     old.close();
     const d2 = openDb(f);
-    assert.equal(d2.prepare('SELECT epj_id FROM logg').get().epj_id, '0100236');
+    assert.equal(d2.raw.prepare('SELECT epj_id FROM logg').get().epj_id, '0100236');
     d2.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -246,7 +244,7 @@ test('innlogging med engangslenke', async () => {
   assert.ok(l1.token.length >= 20);
   assert.ok(l1.expires_at - Date.now() > 23 * 3600e3 && l1.expires_at - Date.now() <= 24 * 3600e3);
   // tokenet lagres ikke i klartekst
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM login_tokens WHERE token = ?').get(l1.token).n, 0);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM login_tokens WHERE token = ?').get(l1.token).n, 0);
 
   // ny lenke erstatter den forrige
   const l2 = (await admin('POST', `/api/users/${kariU.id}/login-link`, {})).data;
@@ -267,7 +265,7 @@ test('innlogging med engangslenke', async () => {
 
   // utløpt lenke
   const l3 = (await admin('POST', `/api/users/${kariU.id}/login-link`, {})).data;
-  db.prepare('UPDATE login_tokens SET expires_at = ?').run(Date.now() - 1000);
+  db.raw.prepare('UPDATE login_tokens SET expires_at = ?').run(Date.now() - 1000);
   assert.equal((await client()('POST', '/api/login-link', { token: l3.token })).status, 401);
 
   // deaktivering og passordbytte rydder ubrukte lenker
@@ -283,7 +281,7 @@ test('innlogging med engangslenke', async () => {
   const r = await fetch(base + '/api/login-link', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{}' });
   assert.equal(r.status, 403);
   // lenke-lagring er med i loggen
-  assert.ok(db.prepare(`SELECT COUNT(*) n FROM logg WHERE handling = 'innloggingslenke laget'`).get().n >= 4);
+  assert.ok(db.raw.prepare(`SELECT COUNT(*) n FROM logg WHERE handling = 'innloggingslenke laget'`).get().n >= 4);
 });
 
 test('for mange feil lenkeforsøk blokkeres', async () => {
@@ -313,7 +311,7 @@ test('sikkerhetskopi: kun koordinator, gyldig SQLite uten økter', async () => {
   assert.equal(copy.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
   assert.equal(copy.prepare('SELECT COUNT(*) n FROM login_tokens').get().n, 0);
   copy.close(); rmSync(dir, { recursive: true, force: true });
-  assert.ok(db.prepare(`SELECT COUNT(*) n FROM logg WHERE handling = 'sikkerhetskopi lastet ned'`).get().n >= 1);
+  assert.ok(db.raw.prepare(`SELECT COUNT(*) n FROM logg WHERE handling = 'sikkerhetskopi lastet ned'`).get().n >= 1);
 });
 
 test('infoskjerm: uten innlogging, anonymiserte data, egen lenke per skjerm', async () => {
@@ -462,18 +460,17 @@ test('QR-innlogging: kamera er tillatt kun for egen side, og QR-leseren serveres
 
 test('ALLOW_IPS: hele appen er stengt for andre IP-er', async () => {
   const run = async (allowIps) => {
-    const app = createApp(openDb(':memory:'), { allowIps });
-    const srv = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+    const t = await startApp(openDb(':memory:'), { allowIps });
     try {
-      const b = `http://127.0.0.1:${srv.address().port}`;
+      const b = t.base;
       return [(await fetch(b + '/')).status, (await fetch(b + '/api/state')).status, (await fetch(b + '/app.js')).status];
-    } finally { srv.closeAllConnections?.(); srv.close(); app.close(); }
+    } finally { t.close(); }
   };
   assert.deepEqual(await run('10.1.2.3, 192.168.0.0/16'), [404, 404, 404]);
   const ok = await run('127.0.0.1, ::1');
   assert.equal(ok[0], 200); assert.equal(ok[2], 200); assert.equal(ok[1], 401);
   assert.deepEqual((await run('')).slice(0, 1), [200]);
-  assert.throws(() => createApp(openDb(':memory:'), { allowIps: 'tull' }), /gyldig IP/);
+  await assert.rejects(() => makeApp(openDb(':memory:'), { allowIps: 'tull' }), /gyldig IP/);
 });
 
 test('helsesjekk, ingen mellomlagring av API, tåler ugyldig cookie', async () => {
@@ -484,19 +481,17 @@ test('helsesjekk, ingen mellomlagring av API, tåler ugyldig cookie', async () =
   assert.equal(r.headers.get('cache-control'), 'no-store');
   assert.equal((await fetch(base + '/api/state')).headers.get('cache-control'), 'no-store');
   // helsesjekken virker selv om ALLOW_IPS er satt (kommer fra serveren selv)
-  const app = createApp(openDb(':memory:'), { allowIps: '10.1.2.3' });
-  const srv = await new Promise((rs) => { const x = app.listen(0, '127.0.0.1', () => rs(x)); });
-  try { assert.equal((await fetch(`http://127.0.0.1:${srv.address().port}/healthz`)).status, 200); }
-  finally { srv.closeAllConnections?.(); srv.close(); app.close(); }
+  const t = await startApp(openDb(':memory:'), { allowIps: '10.1.2.3' });
+  try { assert.equal((await fetch(`${t.base}/healthz`)).status, 200); }
+  finally { t.close(); }
 });
 
 test('DATA_KEY: notater krypteres i databasen, og feil nøkkel stopper oppstart', async () => {
   const key = Buffer.alloc(32, 7).toString('base64');
   const db2 = openDb(':memory:');
   const run = async (opts, fn) => {
-    const app = createApp(db2, opts);
-    const srv = await new Promise((rs) => { const x = app.listen(0, '127.0.0.1', () => rs(x)); });
-    try { return await fn(`http://127.0.0.1:${srv.address().port}`); } finally { srv.closeAllConnections?.(); srv.close(); app.close(); }
+    const t = await startApp(db2, opts);
+    try { return await fn(t.base); } finally { t.close(); }
   };
   const mk = (b) => { let ck = ''; return async (m, p, body) => {
     const r = await fetch(b + p, { method: m, headers: { 'content-type': 'application/json', ...(ck ? { cookie: ck } : {}) }, body: m === 'GET' ? undefined : JSON.stringify(body ?? {}) });
@@ -514,7 +509,7 @@ test('DATA_KEY: notater krypteres i databasen, og feil nøkkel stopper oppstart'
     await c('POST', `/api/brukere/${id}/claim`, {});
     assert.equal((await c('PATCH', `/api/brukere/${id}`, { notat: 'GAMMEL-KLARTEKST' })).status, 200);
   });
-  assert.equal(db2.prepare('SELECT notat FROM brukere WHERE id = ?').get(id).notat, 'GAMMEL-KLARTEKST');
+  assert.equal(db2.raw.prepare('SELECT notat FROM brukere WHERE id = ?').get(id).notat, 'GAMMEL-KLARTEKST');
 
   await run({ dataKey: key }, async (b) => {
     const c = mk(b);
@@ -526,12 +521,12 @@ test('DATA_KEY: notater krypteres i databasen, og feil nøkkel stopper oppstart'
     assert.equal((await c('GET', `/api/brukere/${id2}/logg`)).data.logg[0].detaljer.notat, 'NYTT-HEMMELIG æøå');
     assert.match((await (await fetch(b + '/api/export.csv', { headers: {} })).text()), /./); // krever innlogging, bare at den svarer
   });
-  const raw = db2.prepare("SELECT group_concat(notat) n FROM brukere").get().n + db2.prepare("SELECT group_concat(detaljer) d FROM logg").get().d;
+  const raw = db2.raw.prepare("SELECT group_concat(notat) n FROM brukere").get().n + db2.raw.prepare("SELECT group_concat(detaljer) d FROM logg").get().d;
   assert.ok(raw.includes('enc:v1:'));
   assert.ok(!raw.includes('GAMMEL-KLARTEKST') && !raw.includes('NYTT-HEMMELIG'), 'klartekst i databasen');
 
   // 2) feil eller manglende nøkkel nekter oppstart
-  assert.throws(() => createApp(db2, { dataKey: Buffer.alloc(32, 9).toString('base64') }), /passer ikke/);
-  assert.throws(() => createApp(db2, { dataKey: '' }), /ikke satt/);
-  assert.throws(() => createApp(openDb(':memory:'), { dataKey: 'for-kort' }), /32 byte/);
+  await assert.rejects(() => makeApp(db2, { dataKey: Buffer.alloc(32, 9).toString('base64') }), /passer ikke/);
+  await assert.rejects(() => makeApp(db2, { dataKey: '' }), /ikke satt/);
+  await assert.rejects(() => makeApp(openDb(':memory:'), { dataKey: 'for-kort' }), /32 byte/);
 });

@@ -55,28 +55,37 @@ export function parseCookies(header) {
   return out;
 }
 
-/** Enkel innloggingsbegrensning i minnet: maks 10 feil per IP/brukernavn per 15 min. */
+/**
+ * Innloggingsbegrensning: maks 10 feil per IP/brukernavn per 15 min. Telleren ligger i databasen (tabellen rate_limits),
+ * slik at den virker på tvers av prosesser, containere og Cloudflare-isolater. Nøkkelen er en SHA-256 av «ip|bruker»,
+ * så hverken IP-adresser eller brukernavn lagres i klartekst.
+ */
 export class LoginLimiter {
-  constructor(max = 10, windowMs = 15 * 60e3) { this.max = max; this.windowMs = windowMs; this.m = new Map(); }
-  key(ip, user) { return ip + '|' + String(user || '').toLowerCase(); }
-  blocked(ip, user) {
-    const e = this.m.get(this.key(ip, user));
-    if (!e) return false;
-    if (Date.now() > e.until) { this.m.delete(this.key(ip, user)); return false; }
-    return e.n >= this.max;
+  constructor(db, max = 10, windowMs = 15 * 60e3) { this.db = db; this.max = max; this.windowMs = windowMs; }
+  key(ip, user) { return tokenHash(ip + '|' + String(user || '').toLowerCase()); }
+  async blocked(ip, user) {
+    const e = await this.db.get('SELECT n, until FROM rate_limits WHERE key = ?', [this.key(ip, user)]);
+    return !!e && Date.now() <= e.until && e.n >= this.max;
   }
-  /** Rydd utløpte oppføringer og hold minnebruken begrenset, selv om noen prøver tusenvis av ulike brukernavn. */
-  sweep() {
+  async fail(ip, user) {
     const now = Date.now();
-    for (const [k, e] of this.m) if (now > e.until) this.m.delete(k);
-    while (this.m.size > 20000) this.m.delete(this.m.keys().next().value);
+    await this.db.run(
+      `INSERT INTO rate_limits(key, n, until) VALUES (?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until < ? THEN 1 ELSE n + 1 END, until = CASE WHEN until < ? THEN excluded.until ELSE until END`,
+      [this.key(ip, user), now + this.windowMs, now, now]);
+    // Rydd utløpte oppføringer av og til, så tabellen holder seg liten selv om noen prøver tusenvis av brukernavn.
+    if (Math.random() < 0.02) await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
   }
-  fail(ip, user) {
-    if (this.m.size > 10000) this.sweep();
-    const k = this.key(ip, user);
-    const e = this.m.get(k);
-    if (!e || Date.now() > e.until) this.m.set(k, { n: 1, until: Date.now() + this.windowMs });
-    else e.n++;
+  /** Teller et forsøk atomisk FØR det trege passordsjekket, slik at parallelle forsøk ikke slipper forbi grensen. Returnerer false når grensen er nådd. Kall ok() ved vellykket innlogging. */
+  async take(ip, user) {
+    const now = Date.now();
+    const [r] = await this.db.all(
+      `INSERT INTO rate_limits(key, n, until) VALUES (?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until < ? THEN 1 ELSE n + 1 END, until = CASE WHEN until < ? THEN excluded.until ELSE until END
+       RETURNING n`,
+      [this.key(ip, user), now + this.windowMs, now, now]);
+    if (Math.random() < 0.02) await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
+    return r.n <= this.max;
   }
-  ok(ip, user) { this.m.delete(this.key(ip, user)); }
+  async ok(ip, user) { await this.db.run('DELETE FROM rate_limits WHERE key = ?', [this.key(ip, user)]); }
 }

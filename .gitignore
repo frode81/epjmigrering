@@ -10,3 +10,6 @@ nokkel.txt
 
 # Lokale nettleserprofiler og skjermbilder fra utprøving (ikke kode)
 /undefined/
+
+# macOS-metadata
+.DS_Store

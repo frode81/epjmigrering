@@ -35,6 +35,30 @@ function cleanSjekk(input, base) {
   }
   return sjekk;
 }
+/** Hvem som kvitterte hvert punkt: { punktId: brukerId }. Ødelagt JSON gir et tomt objekt. */
+function parseSjekkAv(r) {
+  try { const v = JSON.parse(r.sjekk_av || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+}
+/**
+ * Som cleanSjekk, men holder også rede på hvem som kvitterte hva. Et punkt med `annen: true` må kvitteres av en annen
+ * enn den som kvitterte punktet rett før det i listen (som da må være kvittert). Fjernes det forrige punktet, nullstilles
+ * punktet etter. Ukjent person (avkrysning fra før sjekk_av fantes) regnes som en annen. Kaster 400 ved brudd.
+ */
+function applySjekk(input, before, beforeBy, items, uid) {
+  const sjekk = cleanSjekk(input, before);
+  const av = { ...beforeBy };
+  const changed = new Set(Object.keys(sjekk).filter((k) => !!before[k] !== sjekk[k]));
+  for (const k of changed) { if (sjekk[k]) av[k] = uid; else delete av[k]; }
+  items.forEach((it, i) => {
+    if (!it.annen || i === 0 || !sjekk[it.id]) return;
+    const p = items[i - 1];
+    if (changed.has(it.id)) {
+      if (!sjekk[p.id]) throw bad(`«${p.tekst}» må kvitteres først, av en annen person enn deg.`);
+      if (av[p.id] === uid) throw bad(`«${it.tekst}» må kvitteres av en annen enn den som kvitterte «${p.tekst}».`);
+    } else if (changed.has(p.id) && !sjekk[p.id]) { sjekk[it.id] = false; delete av[it.id]; } // bare når forrige punkt akkurat ble fjernet
+  });
+  return { sjekk, av };
+}
 /** Host-delen av en Origin-header, eller null hvis den ikke kan tolkes. */
 function originHost(origin) {
   try { return new URL(origin).host; } catch { return null; }
@@ -95,7 +119,7 @@ export async function createApp(db, opts = {}) {
 
   function rowOut(r) {
     return {
-      id: r.id, epjId: r.epj_id, avd: r.avd_id, status: r.status, sjekk: parseSjekk(r), notat: vault.dec(r.notat),
+      id: r.id, epjId: r.epj_id, avd: r.avd_id, status: r.status, sjekk: parseSjekk(r), sjekkAv: parseSjekkAv(r), notat: vault.dec(r.notat),
       claimBy: r.claim_by, claimUntil: r.claim_until, doneBy: r.done_by, doneAt: r.done_at, rad: r.rad,
     };
   }
@@ -428,16 +452,17 @@ export async function createApp(db, opts = {}) {
   // Lagre avkrysninger / notat underveis
   app.patch('/api/brukere/:id', auth, canWrite, async (c) => {
     const me = c.get('user'), uid = me.id, body = bodyOf(c);
+    const items = (await config()).sjekkliste;
     const row = await mutateRow(c.req.param('id'), (r, now) => {
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre har overtatt denne brukeren.');
       if (r.status !== 'ny' && me.role !== 'admin') throw conflict('Brukeren er allerede markert som behandlet.');
       const before = parseSjekk(r);
-      const sjekk = cleanSjekk(body.sjekk, before);
+      const { sjekk, av } = applySjekk(body.sjekk, before, parseSjekkAv(r), items, uid);
       const notat = typeof body.notat === 'string' ? vault.enc(body.notat.slice(0, 5000)) : r.notat;
       const ext = r.status === 'ny' ? { by: uid, until: now + CLAIM_MS } : { by: r.claim_by, until: r.claim_until };
       return {
-        set: 'sjekk = ?, notat = ?, claim_by = ?, claim_until = ?, updated_at = ?',
-        args: [JSON.stringify(sjekk), notat, ext.by, ext.until, now],
+        set: 'sjekk = ?, sjekk_av = ?, notat = ?, claim_by = ?, claim_until = ?, updated_at = ?',
+        args: [JSON.stringify(sjekk), JSON.stringify(av), notat, ext.by, ext.until, now],
         // Revisjonslogg: hvem endret hva. Notatets innhold logges ikke her, bare at det ble endret.
         after: async () => {
           for (const k of Object.keys(sjekk)) if (!!before[k] !== sjekk[k]) await logEvent(uid, r.id, 'sjekkliste endret', { punkt: k, på: sjekk[k] });
@@ -459,20 +484,20 @@ export async function createApp(db, opts = {}) {
     if (status !== 'ferdig' && status !== 'avvik' && status !== 'delvis') throw bad('Ugyldig status.');
     const notat = typeof body.notat === 'string' ? body.notat.slice(0, 5000) : '';
     if (status === 'avvik' && !notat.trim()) throw bad('Skriv et notat om hva avviket gjelder.');
-    const items = status === 'ferdig' ? (await config()).sjekkliste : [];
+    const items = (await config()).sjekkliste;
     const row = await mutateRow(c.req.param('id'), (r, now) => {
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre har overtatt denne brukeren.');
       if (r.status !== 'ny') throw conflict('Brukeren er allerede markert som behandlet.');
       // Bare den som har reservert brukeren kan ferdigstille den (ikke en ledig rad).
       if (!(r.claim_by === uid && r.claim_until > now)) throw conflict('Reservasjonen din har utløpt, eller brukeren er ikke reservert av deg. Forleng reservasjonen og prøv igjen.');
       // Felt som ikke sendes beholdes. Avkrysninger slås sammen med de eksisterende.
-      const sjekk = cleanSjekk(body.sjekk, parseSjekk(r));
+      const { sjekk, av } = applySjekk(body.sjekk, parseSjekk(r), parseSjekkAv(r), items, uid);
       // «Ferdig» krever at alle punkter er kvittert. Det som ikke kan fylles ut nå, markeres «Delvis ferdig».
       if (status === 'ferdig' && !items.every((i) => sjekk[i.id])) throw bad('Alle punkter må være kvittert for å markere som ferdig. Bruk «Delvis ferdig» hvis noe ikke kan fylles ut nå.');
       const notatFinal = typeof body.notat === 'string' ? vault.enc(notat) : r.notat;
       return {
-        set: 'status = ?, sjekk = ?, notat = ?, done_by = ?, done_at = ?, claim_by = NULL, claim_until = 0, updated_at = ?',
-        args: [status, JSON.stringify(sjekk), notatFinal, uid, now, now],
+        set: 'status = ?, sjekk = ?, sjekk_av = ?, notat = ?, done_by = ?, done_at = ?, claim_by = NULL, claim_until = 0, updated_at = ?',
+        args: [status, JSON.stringify(sjekk), JSON.stringify(av), notatFinal, uid, now, now],
         after: () => logEvent(uid, r.id, status, status === 'avvik' ? { notat } : null),
       };
     });
@@ -558,7 +583,7 @@ export async function createApp(db, opts = {}) {
       const id = String(it?.id || ''), tekst = String(it?.tekst || '').trim().slice(0, 300);
       if (!CHECK_ID.test(id) || ids.has(id)) throw bad('Ugyldig sjekkpunkt-ID.');
       if (!tekst) continue;
-      ids.add(id); list.push({ id, tekst });
+      ids.add(id); list.push(it.annen === true ? { id, tekst, annen: true } : { id, tekst });
     }
     const upsert = 'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
     await db.batch([[upsert, ['tittel', JSON.stringify(tittel.trim())]], [upsert, ['sjekkliste', JSON.stringify(list)]]]);

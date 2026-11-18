@@ -127,6 +127,12 @@ function avdKeys(){
   return Object.keys(a).sort((x,y)=>(a[x].navn||x).localeCompare(a[y].navn||y,'nb'));
 }
 function checklist(){return S.config?.sjekkliste || [];}
+/** Liten tekst under et sjekkpunkt: hvem som kvitterte det, eller at det må kvitteres av en annen person. */
+function checkSub(d, it, e){
+  const by = d.sjekk?.[it.id] && e.sjekk[it.id] ? d.sjekkAv?.[it.id] : null;
+  const txt = by ? `Kvittert av ${name(by)}` : it.annen && !e.sjekk[it.id] ? 'Må kvitteres av en annen person' : '';
+  return txt ? `<span class="who">${esc(txt)}</span>` : '';
+}
 function counts(list, t=now()){
   const c={total:0,ferdig:0,delvis:0,avvik:0,pagar:0,ny:0};
   for (const r of list){c.total++;c[st(r,t)]++;}
@@ -228,8 +234,20 @@ function flushDoc(id){
   const q = Q[id]; if (!q) return Promise.resolve();
   clearTimeout(q.t);
   const data = q.pending; q.pending = null;
-  if (data) q.chain = q.chain.then(()=>api('PATCH', `/api/brukere/${id}`, data)).then(r=>{ if (r?.bruker) applyRows([r.bruker]); }).catch(handleWriteErr);
+  if (data){
+    q.n = (q.n||0) + 1; // lagringer som er sendt eller står i kø
+    q.chain = q.chain.then(()=>api('PATCH', `/api/brukere/${id}`, data))
+      .then(r=>{ q.n--; if (r?.bruker){ applyRows([r.bruker]); resyncEdit(id); } })
+      .catch(e=>{ q.n--; handleWriteErr(e); resyncEdit(id); });
+  }
   return q.chain;
+}
+/** Serveren har siste ord om avkrysninger (f.eks. avviser den et punkt som må kvitteres av en annen, eller nullstiller det). Når ingen
+ *  lagring venter, hentes de lokale avkrysningene derfra, så skjermen aldri viser noe som ikke er lagret. */
+function resyncEdit(id){
+  const q = Q[id]; if (q && (q.pending || q.n > 0)) return; // flere lagringer på vei: den siste svaret avgjør
+  const d = S.data.get(id);
+  if (S.cur===id && S.edit && d){ S.edit.sjekk = {...(d.sjekk||{})}; render(); }
 }
 /** Utfør en handling på en bruker (venter først på ventende lagringer). Returnerer raden eller null. */
 async function op(id, action, body){
@@ -266,7 +284,16 @@ async function nextBruker(){
 function toggleCheck(kid){
   const d = getCur(); if (!d || !S.edit) return;
   if (S.readOnly){ toast('Du har bare lesetilgang.'); return; }
-  const v = !S.edit.sjekk[kid]; S.edit.sjekk[kid] = v;
+  const v = !S.edit.sjekk[kid];
+  const items = checklist(), i = items.findIndex(x=>x.id===kid), it = items[i];
+  if (v && it?.annen && i>0){
+    // Serveren håndhever regelen. Her får man bare beskjed med en gang. Det forrige punktet kan være krysset av lokalt og ikke lagret ennå (da er det mitt).
+    const p = items[i-1];
+    const by = d.sjekk?.[p.id] ? d.sjekkAv?.[p.id] : S.me.id;
+    if (!S.edit.sjekk[p.id]){ haptic(30); toast(`«${p.tekst}» må kvitteres først, av en annen person enn deg.`); return; }
+    if (by===S.me.id){ haptic(30); toast(`«${it.tekst}» må kvitteres av en annen enn den som kvitterte «${p.tekst}».`); return; }
+  }
+  S.edit.sjekk[kid] = v;
   haptic(v?10:5);
   patchDoc(S.cur, {sjekk:{[kid]:v}});
   render();
@@ -297,7 +324,7 @@ async function finish(status){
   }
   const id = S.cur;
   const res = await op(id, 'finish', {status, sjekk:{...S.edit.sjekk}, notat:S.edit.notat});
-  if (!res) return;
+  if (!res){ resyncEdit(id); return; } // avvist (f.eks. to-person-regelen): vis det serveren faktisk har lagret
   S.lastDone = id;
   const cel = buildCelebration(status, d, id);
   closeCur();
@@ -852,6 +879,7 @@ function migView(){
       ${ring(c)}
       <div class="lead"><b class="num">${fmt(c.ny)}</b> gjenstår ${S.avdFilter==='*'?'totalt':'i '+esc(avdName(S.avdFilter))}</div>
       <div class="tri"><span><i class="seg-ferdig"></i>${fmt(c.ferdig)} ferdig</span><span><i class="seg-delvis"></i>${fmt(c.delvis)} delvis</span><span><i class="seg-avvik"></i>${fmt(c.avvik)} avvik</span><span><i class="seg-pagar"></i>${fmt(c.pagar)} pågår</span></div>
+      ${c.delvis?`<button class="btn ghost" style="margin-top:14px" data-act="delvisSheet">${ST_ICON.delvis} Delvis ferdige (${fmt(c.delvis)})</button>`:''}
       ${S.readOnly?'<p class="note-sm" style="margin-top:14px">Du har bare lesetilgang. Be koordinatoren endre rollen din til Medarbeider.</p>':''}
     </div>
     <div class="mystats"><div class="card"><b class="num">${fmt(mineToday)}</b><span>Behandlet av deg i dag</span></div><div class="card"><b class="num">${fmt(mineTotal)}</b><span>Behandlet av deg totalt</span></div></div>`;
@@ -889,7 +917,7 @@ function curView(d, t){
       <div class="cprog"><span>${done} av ${items.length}</span><div class="bar"><span style="width:${items.length?done/items.length*100:0}%"></span></div></div>
     </div>
     ${warn}
-    <ul class="checks">${items.map(i=>`<li><button class="check ${e.sjekk[i.id]?'on':''}" data-act="check" data-k="${esc(i.id)}"><span class="box">${IC.check}</span><span class="t">${esc(i.tekst)}</span></button></li>`).join('')}</ul>
+    <ul class="checks">${items.map(i=>`<li><button class="check ${e.sjekk[i.id]?'on':''}" data-act="check" data-k="${esc(i.id)}"><span class="box">${IC.check}</span><span class="t">${esc(i.tekst)}${checkSub(d,i,e)}</span></button></li>`).join('')}</ul>
     <div class="note">${showNote
       ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
       : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
@@ -917,6 +945,13 @@ function sheetView(all, t){
       <div class="searchbox">${IC.search}<input class="input" id="avdIn" data-in="avdq" placeholder="Søk etter avdeling (% eller * som wildcard)" value="${esc(S.avdQ)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="font-family:inherit;font-size:16px"></div>
       <div class="sheet-b">${opt('*','Alle avdelinger',all)}${keys.map(k=>opt(k, avdName(k), avdRows(k))).join('')}${q && !keys.length ? '<p class="note-sm" style="padding:8px 10px">Ingen avdelinger med dette navnet.</p>' : ''}</div></div></div>`;
   }
+  if (S.sheet==='delvis'){
+    const list = (S.avdFilter==='*' ? all : avdRows(S.avdFilter)).filter(r=>r.status==='delvis').sort((a,b)=>(a.doneAt||0)-(b.doneAt||0));
+    return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-delvis"><div class="sheet tall" data-act="noop"><div class="grab"></div>
+      <div class="sheet-h"><h3>Delvis ferdige</h3><button class="btn sm ghost" data-act="closeSheet">Lukk</button></div>
+      <div class="sheet-b"><p class="note-sm" style="padding:8px 10px">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}. Velg en bruker for å åpne den på nytt, kvittere ut det som mangler og markere den ferdig.</p>
+      ${list.length?list.map(r=>`<button class="row" data-act="open" data-open="${esc(r._id)}"><div class="grow"><div class="rid">${esc(r.epjId)}</div><div class="rsub">${esc(avdName(r._avd))} · ${esc(name(r.doneBy))} ${esc(timeStr(r.doneAt))}</div></div>${badge('delvis')}</button>`).join(''):'<p class="note-sm" style="padding:8px 10px">Ingen delvis ferdige her.</p>'}</div></div></div>`;
+  }
   if (S.sheet==='search'){
     const q = S.search.trim().toLowerCase();
     let res = [];
@@ -924,7 +959,7 @@ function sheetView(all, t){
     return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-search"><div class="sheet tall" data-act="noop"><div class="grab"></div>
       <div class="sheet-h"><h3>Slå opp bruker</h3><button class="btn sm ghost" data-act="closeSheet">Ferdig</button></div>
       <div class="searchbox">${IC.search}<input class="input" id="searchIn" data-in="search" inputmode="search" enterkeyhint="search" placeholder="Gammel EPJ-ID" value="${esc(S.search)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
-      <div class="sheet-b">${!q?'<p class="note-sm" style="padding:8px 10px">Skriv hele eller deler av ID-en.</p>':res.length?res.map(r=>{const s=st(r,t);return `<button class="row" data-act="open" data-open="${esc(r._id)}"><div class="grow"><div class="rid">${esc(r.epjId)}</div><div class="rsub">${esc(avdName(r._avd))}${r.doneBy&&(s==='ferdig'||s==='avvik')?' · '+esc(name(r.doneBy)):''}${s==='pagar'?' · '+esc(name(r.claimBy)):''}</div></div>${badge(s)}</button>`}).join(''):'<p class="note-sm" style="padding:8px 10px">Ingen treff.</p>'}</div></div></div>`;
+      <div class="sheet-b">${!q?'<p class="note-sm" style="padding:8px 10px">Skriv hele eller deler av ID-en.</p>':res.length?res.map(r=>{const s=st(r,t);return `<button class="row" data-act="open" data-open="${esc(r._id)}"><div class="grow"><div class="rid">${esc(r.epjId)}</div><div class="rsub">${esc(avdName(r._avd))}${r.doneBy&&(s==='ferdig'||s==='avvik'||s==='delvis')?' · '+esc(name(r.doneBy)):''}${s==='pagar'?' · '+esc(name(r.claimBy)):''}</div></div>${badge(s)}</button>`}).join(''):'<p class="note-sm" style="padding:8px 10px">Ingen treff.</p>'}</div></div></div>`;
   }
   if (S.sheet==='more'){
     return `<div class="sheet-bg" data-act="closeSheet" data-key="sheet-more"><div class="sheet" data-act="noop"><div class="grab"></div>
@@ -1460,7 +1495,7 @@ function adminView(){
       <h2>Oppsett</h2>
       <div class="field"><label for="titleIn">Navn på migreringen (vises øverst og på dashboardet)</label><input class="input" id="titleIn" data-in="title" value="${esc(tittel)}" placeholder="F.eks. Gjøvik kommune – migrering til ny EPJ"></div>
       <div class="field"><label>Sjekkliste per bruker</label>
-        <div id="ckList">${items.map((it,i)=>`<div class="ci"><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}"><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div>`).join('')}</div>
+        <div id="ckList">${items.map((it,i)=>`<div class="ci"><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}"><label class="ckann" title="Punktet må kvitteres av en annen enn den som kvitterte punktet over"><input type="checkbox" data-annen data-in="ck" ${it.annen?'checked':''} ${i===0?'disabled':''}> Annen person</label><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div>`).join('')}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="ckAdd">${IC.plus} Legg til punkt</button><button class="btn sm primary" data-act="cfgSave">Lagre oppsett</button>${S._ckDraft||S.titleDraft!=null?'<span class="note-sm" style="align-self:center">Ulagrede endringer</span>':''}</div>
       </div>
     </div>
@@ -1586,7 +1621,14 @@ async function runImport(){
   try{ await loadState(); }catch{}
   S.imp = {stage:'done', sum}; render();
 }
-function readCkInputs(){ return [...document.querySelectorAll('[data-ck]')].map(el=>({id:el.dataset.ck, tekst:el.value.trim()})); }
+function readCkInputs(){
+  return [...document.querySelectorAll('#ckList .ci')].map(row=>{
+    const el = row.querySelector('[data-ck]'), ann = row.querySelector('[data-annen]');
+    const it = {id:el.dataset.ck, tekst:el.value.trim()};
+    if (ann && ann.checked && !ann.disabled) it.annen = true;
+    return it;
+  });
+}
 function setCkDraft(list){ S._ckDraft = list; S.config = {...(S.config||{}), sjekkliste:list}; render(); }
 async function saveConfig(){
   const list = readCkInputs().filter(x=>x.tekst);
@@ -1639,6 +1681,7 @@ const ACT = {
   noteOpen: ()=>{ S.sheet=null; S.noteOpen=true; render(); focusNote(); },
   avdSheet: ()=>{ S.sheet='avd'; S.avdQ=''; render(); if (matchMedia('(pointer:fine)').matches) setTimeout(()=>$('#avdIn')?.focus(),80); },
   pickAvd: t=>{ S.avdFilter=t.dataset.avd; ls.set('avdFilter',S.avdFilter); S.sheet=null; haptic(); render(); },
+  delvisSheet: ()=>{ S.sheet='delvis'; render(); },
   search: ()=>{ S.sheet='search'; S.search=''; render(); setTimeout(()=>$('#searchIn')?.focus(),80); },
   open: t=>{ const id=+t.dataset.open; S.sheet=null; render(); openFromSearch(id); },
   closeSheet: ()=>{ S.sheet=null; render(); },

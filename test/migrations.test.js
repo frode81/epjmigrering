@@ -41,7 +41,7 @@ test('eksisterende database uten schema_migrations: 0001 kjører trygt og føres
   raw.prepare("INSERT INTO avdelinger(id, navn) VALUES (1, 'A')").run();
   raw.prepare("INSERT INTO brukere(epj_id, avd_id, rad, import_at, updated_at) VALUES ('S-1', 1, 1, 0, 0)").run();
   runMigrations(raw);
-  assert.deepEqual(versions(raw), ['0001_init', '0002_index']);
+  assert.deepEqual(versions(raw), ['0001_init', '0002_index', '0003_delvis_status']);
   assert.equal(raw.prepare("SELECT COUNT(*) n FROM brukere").get().n, 1); // data er urørt
   assert.ok(raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'brukere_ny_rad'").get());
   raw.close();
@@ -53,7 +53,22 @@ test('openDb: en fil åpnet to ganger (to oppstarter) gir samme skjema og ingen 
   try {
     openDb(file).close();
     const db = openDb(file);
-    assert.deepEqual(versions(db.raw), ['0001_init', '0002_index']);
+    assert.deepEqual(versions(db.raw), ['0001_init', '0002_index', '0003_delvis_status']);
     db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('0003: status «delvis» tillates, og eksisterende brukere og indekser beholdes', () => {
+  const raw = new DatabaseSync(':memory:');
+  raw.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+  raw.prepare("INSERT INTO avdelinger(id, navn) VALUES (1, 'A')").run();
+  raw.prepare("INSERT INTO brukere(epj_id, avd_id, status, sjekk, notat, rad, import_at, updated_at) VALUES ('S-1', 1, 'avvik', '{\"k1\":true}', 'n', 1, 5, 6)").run();
+  assert.throws(() => raw.prepare("UPDATE brukere SET status = 'delvis'").run()); // før migreringen avvises den
+  runMigrations(raw);
+  const r = raw.prepare("SELECT * FROM brukere WHERE epj_id = 'S-1'").get();
+  assert.deepEqual([r.status, r.sjekk, r.notat, r.rad, r.import_at, r.updated_at], ['avvik', '{"k1":true}', 'n', 1, 5, 6]);
+  raw.prepare("UPDATE brukere SET status = 'delvis'").run();
+  assert.throws(() => raw.prepare("UPDATE brukere SET status = 'ugyldig'").run());
+  for (const idx of ['brukere_queue', 'brukere_claim', 'brukere_ny_rad']) assert.ok(raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?").get(idx), idx);
+  raw.close();
 });

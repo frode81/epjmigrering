@@ -112,6 +112,7 @@ h2{font-size:15px;font-weight:600;margin:0 0 12px}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 8px;border-radius:var(--r-xs);white-space:nowrap}
 .badge.ferdig{background:var(--good-soft);color:var(--good-ink)}
 .badge.avvik{background:var(--warn-soft);color:var(--warn-ink)}
+.badge.delvis{background:color-mix(in srgb,var(--good-soft) 55%,var(--surface-2));color:var(--good-ink)}
 .badge.pagar{background:var(--accent-soft);color:var(--accent)}
 .badge.ny{background:var(--surface-2);color:var(--ink-2)}
 .input{width:100%;min-height:48px;padding:12px 14px;border-radius:var(--r);border:1px solid var(--axis);background:var(--surface);outline:none;transition:border-color .12s,box-shadow .12s}
@@ -119,7 +120,7 @@ h2{font-size:15px;font-weight:600;margin:0 0 12px}
 textarea.input{min-height:84px;resize:vertical}
 .bar{height:8px;border-radius:var(--r-xs);background:var(--surface-2);display:flex;overflow:hidden;gap:1px}
 .bar span{height:100%}
-.seg-ferdig{background:var(--good)} .seg-avvik{background:var(--warn)} .seg-pagar{background:var(--accent-strong)} .seg-ny{background:var(--rest)}
+.seg-ferdig{background:var(--good)} .seg-delvis{background:color-mix(in srgb,var(--good) 45%,var(--rest))} .seg-avvik{background:var(--warn)} .seg-pagar{background:var(--accent-strong)} .seg-ny{background:var(--rest)}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--ink-2)}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .legend i{width:10px;height:10px;border-radius:2px;display:inline-block}

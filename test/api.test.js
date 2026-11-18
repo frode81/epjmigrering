@@ -99,11 +99,12 @@ test('to medarbeidere får aldri samme bruker', async () => {
   assert.equal((await tv('POST', '/api/next', { avd: '*' })).status, 403);
 });
 
-const ALLE = { k1: true, k2: true, k3: true, k4: true, k5: true, k6: true }; // alle punkter i standardlisten
+const UTEN_K7 = { k1: true, k2: true, k3: true, k4: true, k5: true, k6: true };
+const ALLE = { ...UTEN_K7, k7: true }; // alle punkter i standardlisten. k7 må kvitteres av en annen enn den som kvitterte k4.
 
 test('delvis ferdig: går ut av køen uten krav om alle punkter, og kan åpnes igjen og fullføres', async () => {
   const cur = (await kari('POST', '/api/next', {})).data.bruker;
-  let r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'delvis', sjekk: { k1: true, k2: true } });
+  let r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'delvis', sjekk: UTEN_K7 });
   assert.equal(r.status, 200);
   assert.equal(r.data.bruker.status, 'delvis');
   assert.equal(r.data.bruker.claimBy, null);
@@ -111,10 +112,10 @@ test('delvis ferdig: går ut av køen uten krav om alle punkter, og kan åpnes i
   // kan ikke delvis-ferdigstilles på nytt, og er ikke ledig i køen
   assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'delvis' })).status, 409);
   assert.notEqual((await kari('POST', '/api/next', {})).data.bruker?.id, cur.id);
-  // åpnes igjen (overta med force), resten kvitteres, og så kan den bli ferdig
-  r = await kari('POST', `/api/brukere/${cur.id}/claim`, { force: true });
+  // åpnes igjen av en annen (overta med force), siste punkt kvitteres av ham, og så kan den bli ferdig
+  r = await ola('POST', `/api/brukere/${cur.id}/claim`, { force: true });
   assert.equal(r.data.bruker.status, 'ny');
-  r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: ALLE });
+  r = await ola('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: { k7: true } });
   assert.equal(r.data.bruker.status, 'ferdig');
   const logg = await admin('GET', `/api/brukere/${cur.id}/logg`);
   assert.ok(logg.data.logg.some((l) => l.handling === 'delvis'));
@@ -130,7 +131,12 @@ test('sjekkliste, notat og ferdig/avvik', async () => {
   assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'avvik', notat: ' ' })).status, 400);
   // ferdig krever at alle punkter er kvittert
   assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: { k1: true }, notat: '' })).status, 400);
-  r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: ALLE, notat: '' });
+  // samme person kan ikke kvittere både k4 og k7
+  assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: ALLE, notat: '' })).status, 400);
+  r = await kari('PATCH', `/api/brukere/${cur.id}`, { sjekk: UTEN_K7 });
+  assert.equal(r.status, 200);
+  r = await ola('POST', `/api/brukere/${cur.id}/claim`, { force: true });
+  r = await ola('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: { k7: true }, notat: '' });
   assert.equal(r.data.bruker.status, 'ferdig');
   assert.equal(r.data.bruker.claimBy, null);
   // kan ikke ferdigstilles to ganger
@@ -157,11 +163,13 @@ test('revisjonslogg: hvem har gjort hva med en gammel EPJ-ID (kun koordinator)',
   const hs = r.data.logg.map((l) => l.handling);
   assert.ok(hs.includes('reservert') && hs.includes('sjekkliste endret'));
   assert.equal(hs.filter((h) => h === 'notat endret').length, 1);
-  assert.ok(r.data.logg.every((l) => l.epjId === cur.epjId && l.userId === kariId));
+  assert.ok(r.data.logg.every((l) => l.epjId === cur.epjId));
+  // radens eventuelle tidligere reservasjon kan være en annen sin, men endringene her er karis
+  assert.ok(r.data.logg.filter((l) => l.handling === 'sjekkliste endret' || l.handling === 'notat endret').every((l) => l.userId === kariId));
   assert.deepEqual(r.data.logg.find((l) => l.handling === 'sjekkliste endret').detaljer, { punkt: 'k1', på: true });
   assert.ok(!JSON.stringify(r.data).includes('HEMMELIG'), 'notatets innhold skal ikke ligge i loggen');
   // filter på medarbeider og på EPJ-ID-prefiks; % og _ er ikke jokertegn
-  assert.ok((await admin('GET', `/api/logg?user=${kariId}`)).data.logg.length >= r.data.logg.length);
+  assert.ok((await admin('GET', `/api/logg?user=${kariId}`)).data.logg.length >= r.data.logg.filter((l) => l.userId === kariId).length);
   assert.equal((await admin('GET', '/api/logg?epj=%25')).data.logg.length, 0);
   assert.equal((await admin('GET', '/api/logg?user=abc')).status, 400);
   assert.equal((await admin('GET', '/api/logg?side=x')).status, 400);
@@ -171,7 +179,7 @@ test('revisjonslogg: hvem har gjort hva med en gammel EPJ-ID (kun koordinator)',
   assert.equal((await admin('GET', '/api/logg?alle=1&side=999')).data.side, p1.sider); // for høyt sidetall klemmes
   // administrative hendelser uten EPJ-ID vises bare med alle=1
   assert.ok(!(await admin('GET', '/api/logg')).data.logg.some((l) => l.handling === 'oppsett'));
-  assert.ok((await admin('GET', '/api/logg?alle=1')).data.logg.some((l) => l.handling === 'oppsett'));
+  assert.ok((await admin('GET', '/api/logg?alle=1&side=999')).data.logg.some((l) => l.handling === 'oppsett')); // eldste hendelser ligger på siste side
   // ikke tilgjengelig for andre
   assert.equal((await kari('GET', '/api/logg')).status, 403);
   assert.equal((await tv('GET', '/api/logg')).status, 403);

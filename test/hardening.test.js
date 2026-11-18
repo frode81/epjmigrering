@@ -63,12 +63,41 @@ test('ferdigstilling krever reservasjon: uten å holde den gir 409, med den gir 
   assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.ola, { status: 'ferdig' })).status, 409); // andres reservasjon
   // Avkrysninger og notat lagret underveis beholdes når ferdigstillingen ikke sender dem på nytt
   assert.equal((await raw('PATCH', `/api/brukere/${r1}`, S.kari, { sjekk: { k1: true, k2: true, k3: true, k4: true, k5: true, k6: true }, notat: 'behold meg' })).status, 200);
-  assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.kari, { status: 'ferdig' })).status, 200);
+  assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.kari, { status: 'ferdig' })).status, 400); // k7 mangler
+  // k7 må kvitteres av en annen enn kari, som kvitterte k4
+  assert.equal((await raw('POST', `/api/brukere/${r1}/claim`, S.ola, { force: true })).status, 200);
+  assert.equal((await raw('PATCH', `/api/brukere/${r1}`, S.ola, { sjekk: { k7: true } })).status, 200);
+  assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.ola, { status: 'ferdig' })).status, 200);
   const st = await raw('GET', '/api/state', S.kari);
   const row = st.data.brukere.find((b) => b.id === r1);
   assert.equal(row.status, 'ferdig');
   assert.equal(row.notat, 'behold meg');
   assert.equal(row.sjekk.k1, true);
+});
+
+test('to-person-regelen: k7 krever en annen enn k4, og følger k4 hvis den fjernes', async () => {
+  assert.equal((await raw('POST', '/api/import', S.admin, { rows: [{ id: 'R-3', avd: 'A' }] })).status, 200);
+  const st = await raw('GET', '/api/state', S.admin);
+  const id = st.data.brukere.find((b) => b.epjId === 'R-3').id;
+  const me = async (c) => (await raw('GET', '/api/me', c)).data.user.id;
+  const [kari, ola] = [await me(S.kari), await me(S.ola)];
+  const patch = (c, sjekk) => raw('PATCH', `/api/brukere/${id}`, c, { sjekk });
+  assert.equal((await raw('POST', `/api/brukere/${id}/claim`, S.kari, {})).status, 200);
+  assert.equal((await patch(S.kari, { k7: true })).status, 400); // k4 er ikke kvittert
+  assert.equal((await patch(S.kari, { k4: true })).status, 200);
+  assert.equal((await patch(S.kari, { k7: true })).status, 400); // samme person
+  assert.equal((await raw('POST', `/api/brukere/${id}/finish`, S.kari, { status: 'delvis', sjekk: { k7: true } })).status, 400); // heller ikke via finish
+  // en annen kvitterer k7
+  assert.equal((await raw('POST', `/api/brukere/${id}/claim`, S.ola, { force: true })).status, 200);
+  let r = await patch(S.ola, { k7: true });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.bruker.sjekk.k7, true);
+  assert.deepEqual([r.data.bruker.sjekkAv.k4, r.data.bruker.sjekkAv.k7], [kari, ola]);
+  // fjernes k4, nullstilles k7 (den hvilte på k4)
+  r = await patch(S.ola, { k4: false });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.data.bruker.sjekk.k4, r.data.bruker.sjekk.k7], [false, false]);
+  assert.equal(r.data.bruker.sjekkAv.k7, undefined);
 });
 
 test('frigi på en ferdig rad gir 409', async () => {

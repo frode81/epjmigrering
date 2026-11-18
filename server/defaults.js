@@ -4,4 +4,5 @@ export const DEFAULT_CHECKS = [
   'Vedtak og tjenester registrert',
   'Legemiddelliste kontrollert',
   'Pårørende / kontaktpersoner kontrollert',
+  'Tiltaksplan lagt inn',
 ].map((tekst, i) => ({ id: 'k' + (i + 1), tekst }));

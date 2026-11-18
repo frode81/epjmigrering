@@ -62,7 +62,7 @@ test('ferdigstilling krever reservasjon: uten å holde den gir 409, med den gir 
   assert.equal((await raw('POST', `/api/brukere/${r1}/claim`, S.kari, {})).status, 200);
   assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.ola, { status: 'ferdig' })).status, 409); // andres reservasjon
   // Avkrysninger og notat lagret underveis beholdes når ferdigstillingen ikke sender dem på nytt
-  assert.equal((await raw('PATCH', `/api/brukere/${r1}`, S.kari, { sjekk: { k1: true }, notat: 'behold meg' })).status, 200);
+  assert.equal((await raw('PATCH', `/api/brukere/${r1}`, S.kari, { sjekk: { k1: true, k2: true, k3: true, k4: true, k5: true, k6: true }, notat: 'behold meg' })).status, 200);
   assert.equal((await raw('POST', `/api/brukere/${r1}/finish`, S.kari, { status: 'ferdig' })).status, 200);
   const st = await raw('GET', '/api/state', S.kari);
   const row = st.data.brukere.find((b) => b.id === r1);

@@ -99,6 +99,27 @@ test('to medarbeidere får aldri samme bruker', async () => {
   assert.equal((await tv('POST', '/api/next', { avd: '*' })).status, 403);
 });
 
+const ALLE = { k1: true, k2: true, k3: true, k4: true, k5: true, k6: true }; // alle punkter i standardlisten
+
+test('delvis ferdig: går ut av køen uten krav om alle punkter, og kan åpnes igjen og fullføres', async () => {
+  const cur = (await kari('POST', '/api/next', {})).data.bruker;
+  let r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'delvis', sjekk: { k1: true, k2: true } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.bruker.status, 'delvis');
+  assert.equal(r.data.bruker.claimBy, null);
+  assert.equal(r.data.bruker.sjekk.k1, true);
+  // kan ikke delvis-ferdigstilles på nytt, og er ikke ledig i køen
+  assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'delvis' })).status, 409);
+  assert.notEqual((await kari('POST', '/api/next', {})).data.bruker?.id, cur.id);
+  // åpnes igjen (overta med force), resten kvitteres, og så kan den bli ferdig
+  r = await kari('POST', `/api/brukere/${cur.id}/claim`, { force: true });
+  assert.equal(r.data.bruker.status, 'ny');
+  r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: ALLE });
+  assert.equal(r.data.bruker.status, 'ferdig');
+  const logg = await admin('GET', `/api/brukere/${cur.id}/logg`);
+  assert.ok(logg.data.logg.some((l) => l.handling === 'delvis'));
+});
+
 test('sjekkliste, notat og ferdig/avvik', async () => {
   const cur = (await kari('POST', '/api/next', {})).data.bruker;
   let r = await kari('PATCH', `/api/brukere/${cur.id}`, { sjekk: { k1: true, k2: true } });
@@ -107,7 +128,9 @@ test('sjekkliste, notat og ferdig/avvik', async () => {
   assert.equal(r.data.bruker.notat, 'hei');
   // avvik uten notat avvises
   assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'avvik', notat: ' ' })).status, 400);
-  r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: { k1: true }, notat: '' });
+  // ferdig krever at alle punkter er kvittert
+  assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: { k1: true }, notat: '' })).status, 400);
+  r = await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: ALLE, notat: '' });
   assert.equal(r.data.bruker.status, 'ferdig');
   assert.equal(r.data.bruker.claimBy, null);
   // kan ikke ferdigstilles to ganger

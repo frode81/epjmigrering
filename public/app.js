@@ -111,14 +111,15 @@ function avdRows(k){
 function st(r, t=now()){
   if (r.status==='ferdig') return 'ferdig';
   if (r.status==='avvik') return 'avvik';
+  if (r.status==='delvis') return 'delvis';
   if (r.claimBy && r.claimUntil > t) return 'pagar';
   return 'ny';
 }
 function isDone(r){ return r.status==='ferdig' || r.status==='avvik'; }
 /** Hvor mange av `list` jeg har behandlet (ferdig eller avvik), eventuelt bare fra og med `since`. */
 function myDoneCount(list, since){ return list.filter(r=>r.doneBy===S.me.id && isDone(r) && (since==null || r.doneAt>=since)).length; }
-const ST_LABEL = {ferdig:'Ferdig', avvik:'Avvik', pagar:'Pågår', ny:'Gjenstår'};
-const ST_ICON = {ferdig:'✓', avvik:'!', pagar:'●', ny:'○'};
+const ST_LABEL = {ferdig:'Ferdig', delvis:'Delvis ferdig', avvik:'Avvik', pagar:'Pågår', ny:'Gjenstår'};
+const ST_ICON = {ferdig:'✓', delvis:'◐', avvik:'!', pagar:'●', ny:'○'};
 function badge(s){return `<span class="badge ${s}">${ST_ICON[s]} ${ST_LABEL[s]}</span>`;}
 function avdName(k){return S.avdelinger?.[k]?.navn || String(k);}
 function avdKeys(){
@@ -127,7 +128,7 @@ function avdKeys(){
 }
 function checklist(){return S.config?.sjekkliste || [];}
 function counts(list, t=now()){
-  const c={total:0,ferdig:0,avvik:0,pagar:0,ny:0};
+  const c={total:0,ferdig:0,delvis:0,avvik:0,pagar:0,ny:0};
   for (const r of list){c.total++;c[st(r,t)]++;}
   return c;
 }
@@ -291,8 +292,8 @@ async function finish(status){
     toast('Skriv et notat om hva avviket gjelder.'); return;
   }
   if (status==='ferdig' && done < items.length){
-    const ok = await modal({title:'Ikke alle punkter er huket av', text:`${done} av ${items.length} punkter er sjekket. Vil du markere brukeren som ferdig likevel?`, ok:'Marker ferdig', cancel:'Tilbake'});
-    if (!ok) return;
+    haptic(30);
+    toast(`${done} av ${items.length} punkter er kvittert. Kvitter ut alle, eller bruk «Delvis ferdig».`); return;
   }
   const id = S.cur;
   const res = await op(id, 'finish', {status, sjekk:{...S.edit.sjekk}, notat:S.edit.notat});
@@ -351,7 +352,7 @@ async function copyId(txt){
   const el=$('#idVal'); if(el){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}
   toast('Marker og kopier ID-en manuelt');
 }
-const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', avvik:'Registrerte avvik', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten'};
+const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', delvis:'Markerte delvis ferdig', avvik:'Registrerte avvik', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten'};
 async function showHistory(id){
   const d = S.data.get(id); if (!d) return;
   try{
@@ -732,6 +733,9 @@ function buildCelebration(status, d, id){
   if (status==='avvik'){
     title = 'Avvik registrert';
     msg = 'Avviket er sendt til oppfølging.';
+  } else if (status==='delvis'){
+    title = 'Delvis ferdig';
+    msg = 'Resten kan fullføres senere av en som kan fylle ut det som mangler.';
   } else if (left===0){
     title = scopeKey==='*' ? 'Alle brukere er migrert' : 'Avdelingen er ferdig'; big = true;
     msg = scopeKey==='*' ? 'Siste bruker er registrert.' : `Alle brukerne ${where} er migrert. Velg en ny avdeling for å fortsette.`;
@@ -757,7 +761,7 @@ function startCelebration(c){
 function endCelebration(){ clearTimeout(celebrateT); if (!S.celebrate) return; S.celebrate = null; render(); window.scrollTo({top:0}); }
 function celebrateView(){
   const c = S.celebrate; if (!c) return '';
-  const ok = c.status==='ferdig';
+  const ok = c.status!=='avvik';
   return `<div class="cele ${ok?'ok':'av'}" data-act="celeNext" data-key="${c.key}" role="status" aria-live="polite">
     <div class="cele-in">
       <div class="cele-badge">        ${ok ? `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg>` : `<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M26 15v14M26 36.5v.5"/></svg>`}</div>
@@ -839,6 +843,7 @@ function migView(){
     const mine = !S.readOnly && ((s==='pagar' && d.claimBy===S.me.id) || s==='ny');
     dock = mine
       ? `<button class="btn warn" data-act="avvik">${IC.flag}<span>Avvik</span></button>
+         <button class="btn ghost" data-act="delvis"><span>Delvis ferdig</span></button>
          <button class="btn good grow" data-act="done">${IC.check.replace('stroke-width="3.2"','stroke-width="2.6"')} Ferdig ${IC.arrow}</button>
          <button class="btn ghost more" data-act="more" aria-label="Flere valg">${IC2.dots}</button>`
       : `<button class="btn primary grow" data-act="next2" ${S.readOnly?'disabled':''}>Hent neste bruker ${IC.arrow}</button>`;
@@ -846,7 +851,7 @@ function migView(){
     body = `<div class="card home" data-key="home">
       ${ring(c)}
       <div class="lead"><b class="num">${fmt(c.ny)}</b> gjenstår ${S.avdFilter==='*'?'totalt':'i '+esc(avdName(S.avdFilter))}</div>
-      <div class="tri"><span><i class="seg-ferdig"></i>${fmt(c.ferdig)} ferdig</span><span><i class="seg-avvik"></i>${fmt(c.avvik)} avvik</span><span><i class="seg-pagar"></i>${fmt(c.pagar)} pågår</span></div>
+      <div class="tri"><span><i class="seg-ferdig"></i>${fmt(c.ferdig)} ferdig</span><span><i class="seg-delvis"></i>${fmt(c.delvis)} delvis</span><span><i class="seg-avvik"></i>${fmt(c.avvik)} avvik</span><span><i class="seg-pagar"></i>${fmt(c.pagar)} pågår</span></div>
       ${S.readOnly?'<p class="note-sm" style="margin-top:14px">Du har bare lesetilgang. Be koordinatoren endre rollen din til Medarbeider.</p>':''}
     </div>
     <div class="mystats"><div class="card"><b class="num">${fmt(mineToday)}</b><span>Behandlet av deg i dag</span></div><div class="card"><b class="num">${fmt(mineTotal)}</b><span>Behandlet av deg totalt</span></div></div>`;
@@ -870,7 +875,7 @@ function curView(d, t){
   const s = st(d, t);
   let warn = '';
   if (s==='pagar' && d.claimBy!==S.me.id) warn = `<div class="warnbox">${IC.flag.replace('<svg','<svg width="18" height="18" style="flex:none"')}<span>${esc(name(d.claimBy))} har overtatt denne brukeren.</span></div>`;
-  else if (s==='ferdig' || s==='avvik') warn = `<div class="infobox">${ST_ICON[s]} Markert som ${ST_LABEL[s].toLowerCase()} av ${esc(name(d.doneBy))} ${timeStr(d.doneAt)}.</div>`;
+  else if (s==='ferdig' || s==='avvik' || s==='delvis') warn = `<div class="infobox">${ST_ICON[s]} Markert som ${ST_LABEL[s].toLowerCase()} av ${esc(name(d.doneBy))} ${timeStr(d.doneAt)}.</div>`;
   const minsLeft = Math.max(0, Math.round((d.claimUntil - t)/60000));
   const timer = (s==='pagar' && d.claimBy===S.me.id) ? `<span class="timer ${minsLeft<5?'low':''}">${IC2.clock}${minsLeft} min</span>`
     : s==='ny' ? `<span class="timer low">${IC2.clock}Utløpt</span>` : badge(s);
@@ -926,7 +931,7 @@ function sheetView(all, t){
       <div class="sheet-b">
         <button class="opt" data-act="copy">${IC.copy.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Kopier EPJ-ID</div></div></button>
         <button class="opt" data-act="noteOpen">${IC2.pen.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Skriv notat</div></div></button>
-        <button class="opt" data-act="extend">${IC2.clock.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Forleng reservasjonen</div><div class="sm">20 nye minutter</div></div></button>
+        <button class="opt" data-act="extend">${IC2.clock.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Forleng reservasjonen</div><div class="sm">60 nye minutter</div></div></button>
         <button class="opt" data-act="history">${IC.hist.replace('<svg','<svg class="ic"')}<div class="grow"><div class="nm">Vis historikk</div><div class="sm">Hvem har gjort hva med denne brukeren</div></div></button>
         <button class="opt danger" data-act="release">${IC.undo.replace('<svg','<svg class="ic" style="color:var(--crit)"')}<div class="grow"><div class="nm">Legg tilbake i køen</div><div class="sm">Andre kan ta denne brukeren</div></div></button>
       </div></div></div>`;
@@ -936,7 +941,7 @@ function sheetView(all, t){
 
 /* ---------- DASHBOARD ---------- */
 function segBar(c){
-  const parts = ['ferdig','avvik','pagar','ny'].filter(k=>c[k]>0);
+  const parts = ['ferdig','delvis','avvik','pagar','ny'].filter(k=>c[k]>0);
   if (!c.total) return `<div class="bar"></div>`;
   return `<div class="bar">${parts.map(k=>`<span class="seg-${k}" style="width:${c[k]/c.total*100}%" data-tip="${ST_LABEL[k]}: ${fmt(c[k])} (${pct(c[k],c.total)} %)"></span>`).join('')}</div>`;
 }
@@ -1160,7 +1165,7 @@ function dashView(){
       <div class="hero">
         <div><div class="pct num">${Math.floor(pct(behandlet,c.total))}<small>%</small></div><div class="sub" style="margin-top:6px">behandlet av ${fmt(c.total)} brukere</div></div>
         <div>${segBar(c)}
-          <div class="legend"><span><i class="seg-ferdig"></i>Ferdig ${fmt(c.ferdig)}</span><span><i class="seg-avvik"></i>Avvik ${fmt(c.avvik)}</span><span><i class="seg-pagar"></i>Pågår ${fmt(c.pagar)}</span><span><i class="seg-ny"></i>Gjenstår ${fmt(c.ny)}</span></div></div>
+          <div class="legend"><span><i class="seg-ferdig"></i>Ferdig ${fmt(c.ferdig)}</span><span><i class="seg-delvis"></i>Delvis ${fmt(c.delvis)}</span><span><i class="seg-avvik"></i>Avvik ${fmt(c.avvik)}</span><span><i class="seg-pagar"></i>Pågår ${fmt(c.pagar)}</span><span><i class="seg-ny"></i>Gjenstår ${fmt(c.ny)}</span></div></div>
       </div>
     </div>
     <div class="span-12 kpis">
@@ -1301,7 +1306,7 @@ function logDesc(l){
 const DONE_PAGE = 25;
 function doneRows(){
   const q = S.doneQ, epj = q.epj.trim().toLowerCase();
-  return [...S.data.values()].filter(d=>isDone(d)
+  return [...S.data.values()].filter(d=>(isDone(d) || d.status==='delvis')
       && (!q.status || d.status===q.status)
       && (!q.user || String(d.doneBy)===q.user)
       && (!epj || String(d.epjId).toLowerCase().startsWith(epj)))
@@ -1325,10 +1330,10 @@ function doneCard(){
   };
   return `<div class="card pad">
     <h2>Ferdige migreringer</h2>
-    <p class="sub" style="margin-top:-4px;line-height:1.6">Alle brukere som er markert ferdig eller med avvik: hva som er krysset av, notat, hvem som behandlet dem og når. «Legg tilbake» sender brukeren tilbake i køen for ny sjekk. Avkrysninger og notat beholdes, og gjenåpningen logges.</p>
+    <p class="sub" style="margin-top:-4px;line-height:1.6">Alle brukere som er markert ferdig, delvis ferdig eller med avvik: hva som er krysset av, notat, hvem som behandlet dem og når. «Legg tilbake» sender brukeren tilbake i køen for ny sjekk. Avkrysninger og notat beholdes, og gjenåpningen logges.</p>
     <form class="logf" data-form="doneFilter">
       <input class="input" name="epj" placeholder="Gammel EPJ-ID (begynner med)" value="${esc(q.epj)}" autocomplete="off" aria-label="Gammel EPJ-ID">
-      <select class="input" name="status" aria-label="Status"><option value="">Ferdig og avvik</option><option value="ferdig" ${q.status==='ferdig'?'selected':''}>Bare ferdige</option><option value="avvik" ${q.status==='avvik'?'selected':''}>Bare avvik</option></select>
+      <select class="input" name="status" aria-label="Status"><option value="">Ferdig, delvis og avvik</option><option value="ferdig" ${q.status==='ferdig'?'selected':''}>Bare ferdige</option><option value="delvis" ${q.status==='delvis'?'selected':''}>Bare delvis ferdige</option><option value="avvik" ${q.status==='avvik'?'selected':''}>Bare avvik</option></select>
       <select class="input" name="user" aria-label="Behandlet av"><option value="">Alle medarbeidere</option>${who.map(u=>`<option value="${u}" ${String(u)===String(q.user)?'selected':''}>${esc(name(u))}</option>`).join('')}</select>
       <button class="btn sm primary" type="submit">Søk</button>
     </form>
@@ -1624,10 +1629,11 @@ const ACT = {
   next2: ()=>{ closeCur(); nextBruker(); },
   check: t=>toggleCheck(t.dataset.k),
   done: ()=>finish('ferdig'),
+  delvis: ()=>finish('delvis'),
   avvik: ()=>finish('avvik'),
   more: ()=>{ S.sheet='more'; render(); },
   release: ()=>{ S.sheet=null; release(); },
-  extend: async ()=>{ S.sheet=null; render(); if (S.cur!=null && await op(S.cur, 'extend')) toast('Reservert i 20 nye minutter'); },
+  extend: async ()=>{ S.sheet=null; render(); if (S.cur!=null && await op(S.cur, 'extend')) toast('Reservert i 60 nye minutter'); },
   history: ()=>{ S.sheet=null; render(); if (S.cur!=null) showHistory(S.cur); },
   copy: ()=>{ const d=getCur(); S.sheet=null; render(); if (d) copyId(String(d.epjId)); },
   noteOpen: ()=>{ S.sheet=null; S.noteOpen=true; render(); focusNote(); },

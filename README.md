@@ -39,7 +39,7 @@ nettverksregler, HTTPS-proxy og innloggingskrav bør settes av IKT. Se [Docker](
 stateDiagram-v2
     direction LR
     [*] --> Gjenstår: Import (Excel)
-    Gjenstår --> Pågår: Hent neste bruker (20 min reservasjon)
+    Gjenstår --> Pågår: Hent neste bruker (60 min reservasjon)
     Pågår --> Gjenstår: Legg tilbake i køen / reservasjon utløper
     Pågår --> Ferdig: Ferdig
     Pågår --> Avvik: Avvik (notat påkrevd)
@@ -48,7 +48,7 @@ stateDiagram-v2
     Avvik --> [*]
 ```
 
-En medarbeider reserverer én bruker av gangen. Reservasjonen varer i 20 minutter og kan forlenges.
+En medarbeider reserverer én bruker av gangen. Reservasjonen varer i 60 minutter og kan forlenges.
 Blir den ikke brukt, går brukeren automatisk tilbake i køen, så to personer ikke jobber med samme bruker.
 
 ### Teknisk oppbygging
@@ -132,7 +132,7 @@ sequenceDiagram
 
     M->>K: Trykker «Hent neste bruker»
     K->>A: POST /api/next
-    A->>D: Reserver første ledige (20 min)
+    A->>D: Reserver første ledige (60 min)
     D-->>A: Bruker
     A->>D: Skriv logg
     A-->>K: Bruker (EPJ-ID, sjekkliste)
@@ -283,7 +283,7 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 
 **Slik fungerer det**
 
-- **Reservasjon:** «Hent neste bruker» reserverer atomisk på serveren i 20 minutter, så to
+- **Reservasjon:** «Hent neste bruker» reserverer atomisk på serveren i 60 minutter, så to
   personer aldri får samme bruker. Én aktiv reservasjon per person. Den forlenges når du krysser av.
 - **Live:** endringer pushes til alle åpne nettlesere med Server-Sent Events.
 - **Historikk:** alle handlinger (reservert, overtatt, ferdig, avvik, gjenåpnet, sjekkliste og notat endret …) logges og kan ses per bruker.

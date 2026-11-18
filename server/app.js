@@ -16,7 +16,7 @@ import {
 } from './auth.js';
 
 export { parseAllow } from './ip.js';
-export const CLAIM_MS = 20 * 60 * 1000; // reservasjon av en bruker: 20 min
+export const CLAIM_MS = 60 * 60 * 1000; // reservasjon av en bruker: 60 min
 const MAX_BRUKERE = 50000;
 const MAX_BODY = 1024 * 1024;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -456,9 +456,10 @@ export async function createApp(db, opts = {}) {
   app.post('/api/brukere/:id/finish', auth, canWrite, async (c) => {
     const uid = c.get('user').id, body = bodyOf(c);
     const status = body.status;
-    if (status !== 'ferdig' && status !== 'avvik') throw bad('Ugyldig status.');
+    if (status !== 'ferdig' && status !== 'avvik' && status !== 'delvis') throw bad('Ugyldig status.');
     const notat = typeof body.notat === 'string' ? body.notat.slice(0, 5000) : '';
     if (status === 'avvik' && !notat.trim()) throw bad('Skriv et notat om hva avviket gjelder.');
+    const items = status === 'ferdig' ? (await config()).sjekkliste : [];
     const row = await mutateRow(c.req.param('id'), (r, now) => {
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre har overtatt denne brukeren.');
       if (r.status !== 'ny') throw conflict('Brukeren er allerede markert som behandlet.');
@@ -466,6 +467,8 @@ export async function createApp(db, opts = {}) {
       if (!(r.claim_by === uid && r.claim_until > now)) throw conflict('Reservasjonen din har utløpt, eller brukeren er ikke reservert av deg. Forleng reservasjonen og prøv igjen.');
       // Felt som ikke sendes beholdes. Avkrysninger slås sammen med de eksisterende.
       const sjekk = cleanSjekk(body.sjekk, parseSjekk(r));
+      // «Ferdig» krever at alle punkter er kvittert. Det som ikke kan fylles ut nå, markeres «Delvis ferdig».
+      if (status === 'ferdig' && !items.every((i) => sjekk[i.id])) throw bad('Alle punkter må være kvittert for å markere som ferdig. Bruk «Delvis ferdig» hvis noe ikke kan fylles ut nå.');
       const notatFinal = typeof body.notat === 'string' ? vault.enc(notat) : r.notat;
       return {
         set: 'status = ?, sjekk = ?, notat = ?, done_by = ?, done_at = ?, claim_by = NULL, claim_until = 0, updated_at = ?',
@@ -626,7 +629,7 @@ export async function createApp(db, opts = {}) {
     const names = Object.fromEntries(us.map((u) => [u.id, u.name]));
     const items = cfg.sjekkliste;
     const now = Date.now();
-    const lbl = { ferdig: 'Ferdig', avvik: 'Avvik', pagar: 'Pågår', ny: 'Gjenstår' };
+    const lbl = { ferdig: 'Ferdig', delvis: 'Delvis ferdig', avvik: 'Avvik', pagar: 'Pågår', ny: 'Gjenstår' };
     const head = ['epj_id', 'avdeling', 'status', 'behandlet_av', 'tidspunkt', 'sjekket', 'notat'];
     const cell = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     const fmtTime = (ms) => ms ? new Date(ms).toLocaleString('nb-NO', { timeZone: tz }) : '';
@@ -634,7 +637,7 @@ export async function createApp(db, opts = {}) {
     for (const r of rows) {
       const o = rowOut(r);
       const s = o.status !== 'ny' ? o.status : (o.claimBy && o.claimUntil > now ? 'pagar' : 'ny');
-      const who = s === 'ferdig' || s === 'avvik' ? names[o.doneBy] : s === 'pagar' ? names[o.claimBy] : '';
+      const who = s === 'ferdig' || s === 'avvik' || s === 'delvis' ? names[o.doneBy] : s === 'pagar' ? names[o.claimBy] : '';
       lines.push([o.epjId, avd[o.avd]?.navn, lbl[s], who, fmtTime(o.doneAt), `${items.filter((i) => o.sjekk[i.id]).length}/${items.length}`, (o.notat || '').replace(/\s+/g, ' ')].map(cell).join(';'));
     }
     await logEvent(c.get('user').id, null, 'status eksportert (CSV)', { antall: lines.length - 1 });
@@ -647,7 +650,7 @@ export async function createApp(db, opts = {}) {
   /* ---------------- admin: kontoer ---------------- */
   app.get('/api/users', auth, admin, async (c) => {
     const [counts, users, presence] = await Promise.all([
-      db.all(`SELECT done_by id, COUNT(*) n FROM brukere WHERE status <> 'ny' AND done_by IS NOT NULL GROUP BY done_by`),
+      db.all(`SELECT done_by id, COUNT(*) n FROM brukere WHERE status IN ('ferdig','avvik') AND done_by IS NOT NULL GROUP BY done_by`),
       db.all('SELECT id, username, name, role, active, created_at, last_login FROM users ORDER BY name COLLATE NOCASE'),
       hub.presence(),
     ]);

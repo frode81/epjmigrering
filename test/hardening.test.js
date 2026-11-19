@@ -100,6 +100,21 @@ test('to-person-regelen: k7 krever en annen enn k4, og følger k4 hvis den fjern
   assert.equal(r.data.bruker.sjekkAv.k7, undefined);
 });
 
+test('hent neste delvis: to samtidige får aldri samme rad, og tom gruppe gir ingen', async () => {
+  assert.equal((await raw('POST', '/api/import', S.admin, { rows: [{ id: 'R-4', avd: 'A' }] })).status, 200);
+  const id = (await raw('GET', '/api/state', S.admin)).data.brukere.find((b) => b.epjId === 'R-4').id;
+  assert.equal((await raw('POST', `/api/brukere/${id}/claim`, S.kari, {})).status, 200);
+  assert.equal((await raw('POST', `/api/brukere/${id}/finish`, S.kari, { status: 'delvis', sjekk: { k1: true } })).status, 200);
+  const [a, b] = await Promise.all([raw('POST', '/api/next', S.admin, { status: 'delvis' }), raw('POST', '/api/next', S.kari, { status: 'delvis' })]);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  const got = [a, b].filter((x) => x.data.bruker);
+  assert.equal(got.length, 1); // nøyaktig én fikk raden
+  assert.equal(got[0].data.bruker.id, id);
+  assert.equal([a, b].find((x) => !x.data.bruker).data.busy, false); // ingen flere delvise
+  const winner = got[0] === a ? S.admin : S.kari;
+  assert.equal((await raw('POST', `/api/brukere/${id}/release`, winner, {})).status, 200); // rydd opp
+});
+
 test('frigi på en ferdig rad gir 409', async () => {
   assert.equal((await raw('POST', `/api/brukere/${ID['R-1']}/release`, S.kari, {})).status, 409);
 });

@@ -409,6 +409,22 @@ export async function createApp(db, opts = {}) {
     const mine = await db.get(`SELECT * FROM brukere WHERE status = 'ny' AND claim_by = ? AND claim_until > ?${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY rad LIMIT 1`,
       [uid, now, ...args, ...(exclude != null ? [exclude] : [])]);
     if (mine) return c.json({ bruker: rowOut(mine), busy: false });
+    // «Delvis ferdige»: hent den som ble delvis ferdig for lengst tid siden og åpne den på nytt for meg, i én setning.
+    // En annen som tar samme rad samtidig finner at den ikke lenger er «delvis», og får neste (eller ingen).
+    if (body.status === 'delvis') {
+      const [pick] = await db.all(
+        `UPDATE brukere SET status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, updated_at = ?
+         WHERE id = (SELECT id FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY done_at, rad LIMIT 1) AND status = 'delvis' RETURNING *`,
+        [uid, now + CLAIM_MS, now, ...args, ...(exclude != null ? [exclude] : [])]);
+      if (!pick) {
+        const any = (await db.get(`SELECT COUNT(*) n FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''}`, [...args, ...(exclude != null ? [exclude] : [])])).n;
+        return c.json({ bruker: null, busy: any > 0 });
+      }
+      const released = await releaseOthers(uid, pick.id, now, now + CLAIM_MS);
+      await logEvent(uid, pick.id, 'gjenåpnet', { fra: 'delvis' });
+      await pushRows([...released, pick.id]);
+      return c.json({ bruker: rowOut(pick), busy: false });
+    }
     // Velg og reserver første ledige i én setning, så to medarbeidere aldri får samme bruker.
     const [got] = await db.all(
       `UPDATE brukere SET claim_by = ?, claim_until = ?, updated_at = ?

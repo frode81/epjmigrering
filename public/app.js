@@ -57,7 +57,7 @@ const S = {
   config:null, configLoaded:false, avdelinger:{}, data:new Map(), ver:0,
   names:{}, skew:0,
   cur: ls.get('cur'), edit:null, busy:false,
-  view:null, avdFilter: String(ls.get('avdFilter','*')), sheet:null, noteOpen:false, celebrate:null, search:'', avdQ:'',
+  view:null, avdFilter: String(ls.get('avdFilter','*')), queue: String(ls.get('queue','ny')), sheet:null, noteOpen:false, celebrate:null, search:'', avdQ:'',
   sortAvd: ls.get('sortAvd','navn'),
   logQ:{epj:'',user:'',alle:false}, doneQ:{epj:'',status:'',user:''}, doneSide:1, myLog:undefined, myQ:'', mySide:1, myPg:null, logRows:undefined, logSide:1, logPg:null, logBusy:false, myLogBusy:false, admTab: ls.get('admTab','import'), dashMode: ls.get('dashMode','total'), dashDay: 0, screen:null, screenErr:'', adminScreens:undefined,
   stale:false, lastSnap:0, es:null,
@@ -127,7 +127,21 @@ function avdKeys(){
   return Object.keys(a).sort((x,y)=>(a[x].navn||x).localeCompare(a[y].navn||y,'nb'));
 }
 function checklist(){return S.config?.sjekkliste || [];}
+/** Gruppen «Hent neste» henter fra: 'delvis' bare når den er valgt og det finnes delvis ferdige i utvalget, ellers 'ny' (uferdige). */
+function queueMode(c){ return S.queue==='delvis' && c.delvis>0 ? 'delvis' : 'ny'; }
 /** Liten tekst under et sjekkpunkt: hvem som kvitterte det, eller at det må kvitteres av en annen person. */
+/** Er punkt i låst for meg akkurat nå? Gjelder punkter som må kvitteres av en annen enn den som kvitterte punktet før (annen:true).
+ *  Gir null (ikke låst), eller {kort, lang}: kort tekst under punktet, lang tekst som melding. Serveren håndhever det samme. */
+function checkBlock(d, e, items, i){
+  const it = items[i];
+  if (!it?.annen || i<1 || e.sjekk[it.id] || !S.me) return null;
+  const p = items[i-1];
+  if (!e.sjekk[p.id]) return {kort:`Låst til «${p.tekst}» er kvittert, av en annen enn deg`, lang:`«${p.tekst}» må kvitteres først, av en annen person enn deg.`};
+  // forrige punkt kan være krysset av lokalt og ikke lagret ennå (da er det mitt)
+  const by = d.sjekk?.[p.id] ? d.sjekkAv?.[p.id] : S.me.id;
+  if (by===S.me.id) return {kort:`Låst for deg: du kvitterte «${p.tekst}». En annen må kvittere dette`, lang:`«${it.tekst}» må kvitteres av en annen enn den som kvitterte «${p.tekst}».`};
+  return null;
+}
 function checkSub(d, it, e){
   const by = d.sjekk?.[it.id] && e.sjekk[it.id] ? d.sjekkAv?.[it.id] : null;
   const txt = by ? `Kvittert av ${name(by)}` : it.annen && !e.sjekk[it.id] ? 'Må kvitteres av en annen person' : '';
@@ -152,6 +166,11 @@ function applyRows(list){
     if (fresh.length){ b0 = doneIn(null); avd0 = {}; for (const r of fresh){ const k=String(r.avd); if (!(k in avd0)) avd0[k]=doneIn(k); } } else fresh = null;
   }
   for (const r of list){ if (r.deleted) S.data.delete(r.id); else S.data.set(r.id, r); }
+  // Åpen bruker endret av en annen (f.eks. noen overtok og kvitterte et punkt): ta inn avkrysningene, men ikke over mine ulagrede.
+  if (S.cur!=null && S.edit){
+    const r = list.find(x=>x.id===S.cur), q = Q[S.cur];
+    if (r && !r.deleted && !(q && (q.pending || q.n>0))) S.edit.sjekk = {...(r.sjekk||{})};
+  }
   S.ver++; schedule();
   if (fresh) dashCelebrate(fresh, b0, avd0);
 }
@@ -237,8 +256,8 @@ function flushDoc(id){
   if (data){
     q.n = (q.n||0) + 1; // lagringer som er sendt eller står i kø
     q.chain = q.chain.then(()=>api('PATCH', `/api/brukere/${id}`, data))
-      .then(r=>{ q.n--; if (r?.bruker){ applyRows([r.bruker]); resyncEdit(id); } })
-      .catch(e=>{ q.n--; handleWriteErr(e); resyncEdit(id); });
+      .then(r=>{ q.n--; q.failed=false; if (r?.bruker){ applyRows([r.bruker]); resyncEdit(id); } })
+      .catch(e=>{ q.n--; q.failed=true; handleWriteErr(e); resyncEdit(id); }); // failed: siste lagring feilet, så «tilbake» blir stående
   }
   return q.chain;
 }
@@ -270,14 +289,16 @@ function openRow(id){
 }
 function closeCur(){ S.cur=null; S.edit=null; S.noteOpen=false; ls.set('cur',null); }
 async function claim(id, {force=false}={}){ return !!(await op(id, 'claim', {force})); }
-async function nextBruker(){
+async function nextBruker(excludeId){
   if (S.busy || !S.me) return;
   if (S.readOnly){ toast('Du har bare lesetilgang.'); return; }
   S.busy = true; render();
   try{
-    const r = await api('POST','/api/next',{avd:S.avdFilter, exclude:S.cur});
+    // Radene regnes uten den som nettopp ble parkert (den hentes ikke tilbake), så en tom delvis-gruppe faller tilbake til uferdige.
+    const mode = queueMode(counts((S.avdFilter==='*' ? rows() : avdRows(S.avdFilter)).filter(r=>r._id!==excludeId)));
+    const r = await api('POST','/api/next',{avd:S.avdFilter, exclude:excludeId ?? S.cur, ...(mode==='delvis' ? {status:'delvis'} : {})});
     if (r.bruker){ applyRows([r.bruker]); openRow(r.bruker.id); }
-    else { closeCur(); toast(r.busy ? 'Alle ledige er tatt akkurat nå – prøv igjen.' : 'Ingen flere brukere å migrere her.'); }
+    else { closeCur(); toast(r.busy ? 'Alle ledige er tatt akkurat nå – prøv igjen.' : mode==='delvis' ? 'Ingen flere delvis ferdige her.' : 'Ingen flere brukere å migrere her.'); }
   } catch(e){ handleWriteErr(e); }
   finally { S.busy=false; render(); }
 }
@@ -285,14 +306,9 @@ function toggleCheck(kid){
   const d = getCur(); if (!d || !S.edit) return;
   if (S.readOnly){ toast('Du har bare lesetilgang.'); return; }
   const v = !S.edit.sjekk[kid];
-  const items = checklist(), i = items.findIndex(x=>x.id===kid), it = items[i];
-  if (v && it?.annen && i>0){
-    // Serveren håndhever regelen. Her får man bare beskjed med en gang. Det forrige punktet kan være krysset av lokalt og ikke lagret ennå (da er det mitt).
-    const p = items[i-1];
-    const by = d.sjekk?.[p.id] ? d.sjekkAv?.[p.id] : S.me.id;
-    if (!S.edit.sjekk[p.id]){ haptic(30); toast(`«${p.tekst}» må kvitteres først, av en annen person enn deg.`); return; }
-    if (by===S.me.id){ haptic(30); toast(`«${it.tekst}» må kvitteres av en annen enn den som kvitterte «${p.tekst}».`); return; }
-  }
+  const items = checklist();
+  const blocked = v ? checkBlock(d, S.edit, items, items.findIndex(x=>x.id===kid)) : null; // serveren håndhever det samme
+  if (blocked){ haptic(30); toast(blocked.lang); return; }
   S.edit.sjekk[kid] = v;
   haptic(v?10:5);
   patchDoc(S.cur, {sjekk:{[kid]:v}});
@@ -300,6 +316,9 @@ function toggleCheck(kid){
 }
 function noteInput(v){
   if (S.cur==null || !S.edit) return; S.edit.notat = v;
+  // «Delvis ferdig» låses opp av et notat. Bare knappen oppdateres, så ikke hele siden tegnes på nytt mens man skriver.
+  const dv = $('[data-act="delvis"]');
+  if (dv) dv.disabled = !(v.trim() || checklist().some(i=>S.edit.sjekk[i.id]));
   if (!S.readOnly) patchDoc(S.cur, {notat:v}, 900);
 }
 /** Fokuser notatfeltet etter neste tegning (valgfritt med ny plassholdertekst). */
@@ -329,7 +348,7 @@ async function finish(status){
   const cel = buildCelebration(status, d, id);
   closeCur();
   startCelebration(cel);
-  if (cel.left > 0) nextBruker();   // neste reserveres i bakgrunnen mens bekreftelsen vises
+  if (cel.left > 0) nextBruker(status==='delvis' ? id : undefined);   // en nettopp delvis parkert bruker hentes ikke rett tilbake   // neste reserveres i bakgrunnen mens bekreftelsen vises
 }
 async function undoLast(){
   const l = S.lastDone; if (l==null) return; S.lastDone=null;
@@ -806,6 +825,8 @@ function celebrateView(){
 
 /* ---------- MIGRER (app) ---------- */
 const IC2 = {
+  lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>',
+  back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
   chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
   dots:'<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
@@ -863,30 +884,49 @@ function migView(){
   const d = getCur();
   if (S.cur!=null && !d) closeCur();
 
+  // Et gammelt valg av «Delvise» skal ikke slå seg på igjen av seg selv når noen senere parkerer en ny bruker.
+  if (S.queue==='delvis' && !c.delvis){ S.queue='ny'; ls.set('queue','ny'); }
   let body, dock;
   if (d){
     body = curView(d, t);
     const s = st(d, t);
     const mine = !S.readOnly && ((s==='pagar' && d.claimBy===S.me.id) || s==='ny');
+    // Knappene følger sjekklisten: «Ferdig» låses til alle punkter er kvittert (og sier hvor mange som gjenstår), «Delvis ferdig» gir bare
+    // mening når noe gjenstår og noe er gjort eller forklart i notatet. Serveren håndhever det samme.
+    const ck = checklist(), open = ck.map((it,n)=>n).filter(n=>!S.edit?.sjekk[ck[n].id]), left = open.length;
+    const any = left < ck.length || !!S.edit?.notat?.trim();
+    // Alt jeg selv kan kvittere er kvittert, og det som gjenstår er låst for meg (må tas av en annen): da er «Delvis ferdig» hovedhandlingen.
+    // Når neste person åpner brukeren og kan kvittere resten, er det «Ferdig» som gjelder igjen.
+    const waiting = left > 0 && open.every(n=>checkBlock(d, S.edit, ck, n));
+    const mainBtn = waiting
+      ? `<button class="btn primary grow" data-act="delvis"><span>Delvis ferdig</span> ${IC.arrow}</button>`
+      : `<button class="btn good grow" data-act="done" ${left?'disabled':''}>${IC.check.replace('stroke-width="3.2"','stroke-width="2.6"')} ${left ? `Ferdig · ${left} igjen` : `Ferdig ${IC.arrow}`}</button>`;
     dock = mine
       ? `<button class="btn warn" data-act="avvik">${IC.flag}<span>Avvik</span></button>
-         <button class="btn ghost" data-act="delvis"><span>Delvis ferdig</span></button>
-         <button class="btn good grow" data-act="done">${IC.check.replace('stroke-width="3.2"','stroke-width="2.6"')} Ferdig ${IC.arrow}</button>
+         ${left && !waiting ? `<button class="btn ghost" data-act="delvis" ${any?'':'disabled'}><span>Delvis ferdig</span></button>` : ''}
+         ${mainBtn}
          <button class="btn ghost more" data-act="more" aria-label="Flere valg">${IC2.dots}</button>`
       : `<button class="btn primary grow" data-act="next2" ${S.readOnly?'disabled':''}>Hent neste bruker ${IC.arrow}</button>`;
   } else {
+    const qm = queueMode(c); // valgt gruppe: uferdige eller delvise
     body = `<div class="card home" data-key="home">
       ${ring(c)}
-      <div class="lead"><b class="num">${fmt(c.ny)}</b> gjenstår ${S.avdFilter==='*'?'totalt':'i '+esc(avdName(S.avdFilter))}</div>
+      ${S.readOnly?'':`<div class="qsel" role="group" aria-label="Hva vil du hente?"><button class="${qm==='ny'?'on':''}" data-act="queue" data-q="ny" aria-pressed="${qm==='ny'}">Uferdige <b class="num">${fmt(c.ny)}</b></button><button class="${qm==='delvis'?'on':''}" data-act="queue" data-q="delvis" aria-pressed="${qm==='delvis'}" ${c.delvis?'':'disabled'}>Delvise <b class="num">${fmt(c.delvis)}</b></button></div>`}
+      <div class="lead">${qm==='delvis'?`<b class="num">${fmt(c.delvis)}</b> delvis ferdige venter på å fullføres`:`<b class="num">${fmt(c.ny)}</b> gjenstår`} ${S.avdFilter==='*'?'totalt':'i '+esc(avdName(S.avdFilter))}</div>
       <div class="tri"><span><i class="seg-ferdig"></i>${fmt(c.ferdig)} ferdig</span><span><i class="seg-delvis"></i>${fmt(c.delvis)} delvis</span><span><i class="seg-avvik"></i>${fmt(c.avvik)} avvik</span><span><i class="seg-pagar"></i>${fmt(c.pagar)} pågår</span></div>
-      ${c.delvis?`<button class="btn ghost" style="margin-top:14px" data-act="delvisSheet">${ST_ICON.delvis} Delvis ferdige (${fmt(c.delvis)})</button>`:''}
+      ${qm==='delvis'?`<button class="btn ghost" style="margin-top:14px" data-act="delvisSheet">${ST_ICON.delvis} Velg selv fra listen</button>`:''}
       ${S.readOnly?'<p class="note-sm" style="margin-top:14px">Du har bare lesetilgang. Be koordinatoren endre rollen din til Medarbeider.</p>':''}
     </div>
     <div class="mystats"><div class="card"><b class="num">${fmt(mineToday)}</b><span>Behandlet av deg i dag</span></div><div class="card"><b class="num">${fmt(mineTotal)}</b><span>Behandlet av deg totalt</span></div></div>`;
-    dock = `<button class="btn primary grow" data-act="next" ${S.busy||!c.ny||S.readOnly?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':(c.ny?'Hent neste bruker '+IC.arrow:'Ingen flere her 🎉')}</button>`;
+    const nLeft = qm==='delvis' ? c.delvis : c.ny;
+    // Har jeg en aktiv reservasjon i utvalget (f.eks. etter «tilbake»), gir «Hent neste» den samme brukeren igjen.
+    const resume = S.readOnly ? null : scope.find(r=>r.status==='ny' && r.claimBy===S.me.id && r.claimUntil>t);
+    if (resume) dock = `<button class="btn primary grow" data-act="next" ${S.busy?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':'Fortsett med '+esc(resume.epjId)+' '+IC.arrow}</button>`;
+    else dock = `<button class="btn primary grow" data-act="next" ${S.busy||!nLeft||S.readOnly?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':(nLeft?(qm==='delvis'?'Hent neste delvis ferdige ':'Hent neste bruker ')+IC.arrow:'Ingen flere her 🎉')}</button>`;
   }
-  return `<div class="mig" data-key="v-migrer">
+  return `<div class="mig${d?' cur':''}" data-key="v-migrer">
     <div class="appbar">
+      ${d?`<button class="iconbtn" data-act="back" aria-label="Tilbake til hovedsiden">${IC2.back}</button>`:''}
       <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
     </div>
@@ -917,7 +957,7 @@ function curView(d, t){
       <div class="cprog"><span>${done} av ${items.length}</span><div class="bar"><span style="width:${items.length?done/items.length*100:0}%"></span></div></div>
     </div>
     ${warn}
-    <ul class="checks">${items.map(i=>`<li><button class="check ${e.sjekk[i.id]?'on':''}" data-act="check" data-k="${esc(i.id)}"><span class="box">${IC.check}</span><span class="t">${esc(i.tekst)}${checkSub(d,i,e)}</span></button></li>`).join('')}</ul>
+    <ul class="checks">${items.map((i,n)=>{ const b = checkBlock(d,e,items,n); return `<li><button class="check ${e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}><span class="box">${b?IC2.lock:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button></li>`; }).join('')}</ul>
     <div class="note">${showNote
       ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
       : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
@@ -1669,6 +1709,12 @@ function impReset(){ S.imp=null; render(); }
 const ACT = {
   next: ()=>nextBruker(),
   next2: ()=>{ closeCur(); nextBruker(); },
+  back: async ()=>{ // reservasjonen beholdes. Feiler lagringen, blir man stående så ikke notatet mistes (feilmeldingen vises allerede).
+    const id = S.cur; if (id==null) return;
+    await flushDoc(id);
+    if (S.cur!==id || Q[id]?.failed) return;
+    closeCur(); render(); window.scrollTo({top:0});
+  },
   check: t=>toggleCheck(t.dataset.k),
   done: ()=>finish('ferdig'),
   delvis: ()=>finish('delvis'),
@@ -1682,6 +1728,7 @@ const ACT = {
   avdSheet: ()=>{ S.sheet='avd'; S.avdQ=''; render(); if (matchMedia('(pointer:fine)').matches) setTimeout(()=>$('#avdIn')?.focus(),80); },
   pickAvd: t=>{ S.avdFilter=t.dataset.avd; ls.set('avdFilter',S.avdFilter); S.sheet=null; haptic(); render(); },
   delvisSheet: ()=>{ S.sheet='delvis'; render(); },
+  queue: t=>{ S.queue = t.dataset.q==='delvis' ? 'delvis' : 'ny'; ls.set('queue', S.queue); haptic(); render(); },
   search: ()=>{ S.sheet='search'; S.search=''; render(); setTimeout(()=>$('#searchIn')?.focus(),80); },
   open: t=>{ const id=+t.dataset.open; S.sheet=null; render(); openFromSearch(id); },
   closeSheet: ()=>{ S.sheet=null; render(); },

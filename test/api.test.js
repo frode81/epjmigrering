@@ -112,11 +112,21 @@ test('delvis ferdig: går ut av køen uten krav om alle punkter, og kan åpnes i
   // kan ikke delvis-ferdigstilles på nytt, og er ikke ledig i køen
   assert.equal((await kari('POST', `/api/brukere/${cur.id}/finish`, { status: 'delvis' })).status, 409);
   assert.notEqual((await kari('POST', '/api/next', {})).data.bruker?.id, cur.id);
-  // åpnes igjen av en annen (overta med force), siste punkt kvitteres av ham, og så kan den bli ferdig
-  r = await ola('POST', `/api/brukere/${cur.id}/claim`, { force: true });
+  // «Hent neste» fra de delvise: en annen enn den som delvis fullførte (koordinatoren har ingen reservasjon) får den, åpnet på nytt
+  assert.equal((await admin('POST', '/api/next', { status: 'delvis', exclude: cur.id })).data.bruker, null); // en nettopp parkert hentes ikke rett tilbake
+  r = await admin('POST', '/api/next', { status: 'delvis' });
+  assert.equal(r.data.bruker.id, cur.id);
   assert.equal(r.data.bruker.status, 'ny');
-  r = await ola('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: { k7: true } });
+  assert.equal(r.data.bruker.sjekk.k4, true); // avkrysningene er beholdt
+  // samme kall igjen fortsetter på reservasjonen, og ingen andre får den
+  assert.equal((await admin('POST', '/api/next', { status: 'delvis' })).data.bruker.id, cur.id);
+  r = await kari('POST', '/api/next', { status: 'delvis' });
+  assert.notEqual(r.data.bruker?.id, cur.id);
+  // siste punkt kvitteres av koordinatoren (en annen enn den som kvitterte k4), og så kan den bli ferdig
+  r = await admin('POST', `/api/brukere/${cur.id}/finish`, { status: 'ferdig', sjekk: { k7: true } });
   assert.equal(r.data.bruker.status, 'ferdig');
+  // ingen flere delvise
+  assert.deepEqual((await admin('POST', '/api/next', { status: 'delvis' })).data, { bruker: null, busy: false });
   const logg = await admin('GET', `/api/brukere/${cur.id}/logg`);
   assert.ok(logg.data.logg.some((l) => l.handling === 'delvis'));
 });

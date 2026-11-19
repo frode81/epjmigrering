@@ -176,6 +176,10 @@ textarea.input{min-height:84px;resize:vertical}
 .check .box{flex:none;width:26px;height:26px;border-radius:var(--r-sm);border:1.5px solid var(--ink-3);background:var(--surface);display:grid;place-items:center;transition:background .15s,border-color .15s}
 .check .box svg{width:15px;height:15px;opacity:0;transition:opacity .12s;color:#fff}
 .check.on .box{background:var(--good);border-color:var(--good)}
+.check.locked .box{background:var(--surface-2);border-style:dashed}
+.check.locked .box svg{opacity:1;color:var(--ink-3)}
+.check.locked .t{color:var(--ink-2)}
+.check.locked .who{color:var(--ink-2)}
 .check.on .box svg{opacity:1}
 .check .t{transition:color .2s}
 .check .who{display:block;margin-top:2px;font-size:13px;color:var(--ink-3)}
@@ -194,6 +198,16 @@ textarea.input{min-height:84px;resize:vertical}
 .dock .btn.grow{flex:1}
 .dock .btn.more{width:56px;padding:0;flex:none}
 .spacer{height:calc(var(--dock-h) + 24px)}
+/* Store skjermer: åpen bruker i to kolonner (ID og notat til venstre, sjekkliste til høyre), så alt får plass uten å scrolle */
+@media (min-width:900px){
+  .mig.cur{max-width:1040px}
+  .mig.cur .dock-in{max-width:1040px}
+  .mig.cur .pcard{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);grid-template-rows:auto auto 1fr}
+  .mig.cur .pcard .pt{grid-column:1;grid-row:1}
+  .mig.cur .pcard .infobox,.mig.cur .pcard .warnbox{grid-column:1;grid-row:2}
+  .mig.cur .pcard .note{grid-column:1;grid-row:3;align-self:end}
+  .mig.cur .pcard .checks{grid-column:2;grid-row:1 / 4;margin:0;padding:8px 10px;border-left:1px solid var(--line)}
+}
 @media (min-width:900px){.dock{position:sticky;bottom:16px;margin-top:14px;border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-pop)}.spacer{height:0}}
 /* ark (bottom sheets) */
 .sheet-bg{position:fixed;inset:0;z-index:50;background:rgba(14,19,25,.5);display:flex;align-items:flex-end;justify-content:center;animation:bgIn .2s ease}
@@ -281,6 +295,10 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 .ci{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .ci .input{min-height:44px;min-width:0}
 .ci .iconbtn{width:40px;height:40px;flex:none}
+.qsel{display:flex;gap:4px;padding:4px;margin:0 0 14px;background:var(--surface-2);border-radius:var(--r)}
+.qsel button{flex:1;min-height:44px;padding:0 10px;border-radius:calc(var(--r) - 3px);font-size:15px;font-weight:600;color:var(--ink-2);display:flex;align-items:center;justify-content:center;gap:8px;transition:background .15s,color .15s}
+.qsel button:disabled{opacity:.45;pointer-events:none}
+.qsel button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .ckann{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:13px;line-height:1.2;color:var(--ink-2)}
 .ckann input{width:18px;height:18px}
 .progress{height:8px;border-radius:var(--r-xs);background:var(--surface-2);overflow:hidden;margin-top:12px}

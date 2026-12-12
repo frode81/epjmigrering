@@ -1907,71 +1907,31 @@ function adminView(){
     <div data-key="adm-${tab}">${body}</div>
   </div>`;
 }
-/** Admin → Om appen: hvordan appen er bygget, hvem som har laget den, og krav før bruk. Statisk innhold. */
+/** Admin → Om appen: hvordan appen er bygget, hvem som har laget den, og krav før bruk. Statisk innhold, i stikkordsform. */
 function omCard(){
-  const li = a => `<ul class="om-list">${a.map(x=>`<li>${x}</li>`).join('')}</ul>`;
-  const sec = (ic,t,html) => `<div class="card pad om-sec"><h3><span class="om-ic" aria-hidden="true">${ic}</span>${t}</h3>${html}</div>`;
+  const facts = rows => `<dl class="om-facts">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+  const sec = (ic,t,rows) => `<div class="card pad om-sec"><h3><span class="om-ic" aria-hidden="true">${ic}</span>${t}</h3>${facts(rows)}</div>`;
+  const krav = ['Gjennomgå kildekoden','Test i eget testmiljø med testdata','ROS-analyse, og DPIA ved behov','HTTPS og <code>COOKIE_SECURE=1</code>','Begrens nettverkstilgang (VPN, brannmur, <code>ALLOW_IPS</code>)','Krypteringsnøkkel <code>DATA_KEY</code>, lagret atskilt','Kryptert disk og testet sikkerhetskopi','Én konto per person','Slett data når migreringen er ferdig'];
   return `<div class="om">
     <div class="card pad om-hero">
-      <h2>Om EPJ-migrering</h2>
-      <p class="sub" style="margin:0">Et verktøy for å fordele, følge opp og kvittere ut den manuelle migreringen av brukere fra gammelt til nytt EPJ-system, avdeling for avdeling.</p>
-      <dl class="om-meta">
-        <div><dt>Utviklet av</dt><dd>Frode Røste</dd></div>
-        <div><dt>Kildekode</dt><dd><a href="https://github.com/frode81/epjmigrering" target="_blank" rel="noopener noreferrer">github.com/frode81/epjmigrering</a></dd></div>
-        <div><dt>Teknologi</dt><dd>Node.js 22 og Hono, uten byggesteg i nettleseren</dd></div>
-        <div><dt>Lisens for tredjepartskode</dt><dd>hono (MIT), qrcode-generator (MIT), jsQR (Apache-2.0), SheetJS (Apache-2.0)</dd></div>
-      </dl>
-    </div>
-    <div class="om-warn" role="note">
-      <span class="om-ic" aria-hidden="true">${ICN.shield}</span>
-      <div>
-        <b>Laget for å kjøre internt i kommunens nettverk</b>
-        <p>Appen er ikke laget for å ligge åpent på internett. Den skal kjøres på kommunens egen server eller plattform, og kun kunne nås fra kommunens nett eller via VPN.</p>
-        <p><b>Kommunens IKT må gjennomgå og sikre løsningen før den tas i bruk.</b> Det gjelder blant annet:</p>
-        ${li([
-          'Gjennomgang av kildekoden, gjerne av noen med kompetanse på sikkerhet, før appen settes i drift.',
-          'Testing av hele løsningen i et eget testmiljø med testdata, også innlogging, roller, import, eksport og sikkerhetskopi, før ekte data legges inn.',
-          'Risiko- og sårbarhetsvurdering (ROS), og vurdering av personvernkonsekvenser (DPIA) dersom det er aktuelt.',
-          'Drift bak HTTPS med kommunens sertifikat, og <code>COOKIE_SECURE=1</code>.',
-          'Begrensning av nettverkstilgang med brannmur, VPN eller <code>ALLOW_IPS</code>.',
-          'Krypteringsnøkkel for notater (<code>DATA_KEY</code>), oppbevart atskilt fra sikkerhetskopiene.',
-          'Kryptert disk, jevnlig sikkerhetskopi og test av gjenoppretting.',
-          'Rutiner for kontoer: én konto per person, og deaktivering når noen slutter.',
-          'Sletting av data når migreringen er ferdig.',
-        ])}
+      <h2>EPJ-migrering</h2>
+      <p class="sub">Fordeler, følger opp og kvitterer ut den manuelle migreringen fra gammelt til nytt EPJ.</p>
+      <div class="om-chips">
+        <span class="om-chip"><span class="k">Utviklet av</span>Frode Røste</span>
+        <a class="om-chip" href="https://github.com/frode81/epjmigrering" target="_blank" rel="noopener noreferrer"><span class="k">Kildekode</span>GitHub ↗</a>
+        <span class="om-chip"><span class="k">Demo</span>Cloudflare Workers</span>
       </div>
     </div>
-    <div class="card pad om-demo">
-      <h3><span class="om-ic" aria-hidden="true">${ICN.info}</span>Om demoen</h3>
-      <p>Demoversjonen av appen kjører på Cloudflare Workers, med databasen i Cloudflare D1. Den er laget for å vise og teste funksjonene, og er ikke en godkjent driftsløsning for kommunen. <b>Ikke legg inn ekte EPJ-ID-er eller andre opplysninger om brukere i demoen.</b> Til ekte bruk skal appen kjøres internt, for eksempel i Docker på kommunens egen server, etter at IKT har sikret den.</p>
+    <div class="om-warn" role="note">
+      <div class="om-warn-h"><span class="om-ic" aria-hidden="true">${ICN.shield}</span><div><b>Kun for kommunens interne nett</b><span>Kommunens IKT må gjennomgå, teste og sikre løsningen før den tas i bruk.</span></div></div>
+      <ul class="om-krav">${krav.map(k=>`<li><span class="om-ck" aria-hidden="true">${IC.check}</span><span>${k}</span></li>`).join('')}</ul>
     </div>
     <div class="om-grid">
-      ${sec(IC.dash,'Oppbygging',li([
-        'Én server skrevet i Node.js med rammeverket Hono. Samme kode kan kjøres i Docker eller på Cloudflare Workers.',
-        'Nettsiden er ren JavaScript, HTML og CSS som serveres fra appen selv. Ingen skript eller skrifter hentes fra eksterne tjenester.',
-        'Endringer vises live hos alle innloggede via en åpen forbindelse (Server-Sent Events).',
-        'Excel-filer leses og lages i nettleseren. Ved import sendes bare EPJ-ID og avdeling til serveren.',
-      ]))}
-      ${sec(ICN.key,'Lagring',li([
-        'Alle data ligger i én SQLite-database: en fil på serverens disk i Docker, eller Cloudflare D1.',
-        'Databasen inneholder EPJ-ID-er, avdelinger, status, sjekkpunkter, notater, logg, kontoer og bilder til instruksjonene.',
-        'Navn, fødselsnummer og andre personopplysninger skal ikke legges inn. Appen kjenner bare EPJ-ID-en.',
-        'Sikkerhetskopi lastes ned fra Admin → Eksport og er hele databasen.',
-      ]))}
-      ${sec(ICN.shield,'Sikkerhetstiltak',li([
-        'Passord lagres som scrypt-hash, og innlogging begrenses etter gjentatte feil per IP og brukernavn.',
-        'Sesjoner er tilfeldige tokens i en HttpOnly-cookie. Bare en hash av tokenet lagres.',
-        'Notater, loggdetaljer og skjermlenker krypteres med AES-256-GCM når <code>DATA_KEY</code> er satt.',
-        'Roller kontrolleres på serveren for hvert kall. Alle endringer logges med hvem som gjorde dem.',
-        'Strenge sikkerhetsheadere (CSP, nosniff, ingen innramming) og vern mot CSRF.',
-        'Opplastede bilder kontrolleres for filtype og størrelse, og metadata fjernes før lagring.',
-      ]))}
-      ${sec(ICN.info,'Ansvar',li([
-        'Appen er et hjelpeverktøy for å organisere arbeidet. Det nye EPJ-systemet er alltid fasit.',
-        'Den som drifter appen, har ansvar for tilgang, sikkerhetskopi og sletting.',
-        'Last ned den manuelle migreringslisten jevnlig, slik at arbeidet kan fortsette hvis appen skulle falle ut.',
-      ]))}
+      ${sec(IC.dash,'Oppbygging',[['Server','Node.js 22 og Hono'],['Drift','Docker internt, eller Cloudflare Workers'],['Nettside','Egen kode, ingen eksterne skript'],['Live','Oppdateres hos alle samtidig']])}
+      ${sec(ICN.key,'Lagring',[['Database','SQLite, eller D1 på Cloudflare'],['Innhold','EPJ-ID, avdeling, status, notater, logg'],['Aldri','Navn, fødselsnummer, diagnoser'],['Kopi','Admin → Eksport']])}
+      ${sec(ICN.shield,'Sikkerhet',[['Passord','scrypt-hash, begrensning av forsøk'],['Notater','Kryptert med AES-256-GCM'],['Tilgang','Roller sjekkes på serveren'],['Sporing','Alle endringer logges']])}
     </div>
+    <p class="om-foot"><b>Demoen</b> kjører på Cloudflare og er bare for visning og testing. Ikke legg inn ekte data der. · Det nye EPJ-systemet er alltid fasit. · Tredjepartskode: hono og qrcode-generator (MIT), jsQR og SheetJS (Apache-2.0).</p>
   </div>`;
 }
 function downloadSample(){

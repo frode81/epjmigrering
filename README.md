@@ -307,6 +307,9 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   `behandlingstid_min` i CSV-eksporten.
 - **Notat og avvik:** markeres en bruker med notat som «Ferdig», spør appen om notatet gjelder et avvik. «Ferdig, ikke
   avvik» logges.
+- **Manuell migreringsliste (koordinator):** **Admin → Eksport** laster ned hele lista som Excel (oversikt, alle brukere
+  og ett ark per avdeling) eller CSV: status, hvem, hvert sjekkpunkt (✓ med navn, eller ☐), hva som mangler, notat/avvik
+  og tomme kolonner for manuelt utført av og dato. Det som gjenstår står først. Brukes som reserve hvis systemet faller ut.
 - **Rapport (koordinator):** **Admin → Rapport** viser status per avdeling og totalt: migrert, avvik, delvis, gjenstår,
   hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), med grafer for fremdrift, behandlet per dag og tid per
   avdeling. Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.

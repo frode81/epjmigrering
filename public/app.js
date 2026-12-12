@@ -1764,6 +1764,54 @@ async function deleteUsers(list){
   if (hoppet.length) toast(`${hoppet.length} ble ikke slettet: ${hoppet[0].grunn}`);
   await loadUsers(); render();
 }
+/** Manuell migreringsliste som Excel: Oversikt, Alle brukere og ett ark per avdeling. Bygges i nettleseren fra /api/migreringsliste. */
+async function downloadMigreringsliste(){
+  if (typeof XLSX==='undefined'){ toast('Excel-leseren lastet ikke. Last siden på nytt.'); return; }
+  S.mlBusy = true; render();
+  try{
+    const l = await api('GET','/api/migreringsliste');
+    const T = ms=>ms?new Date(ms).toLocaleString('nb-NO',{dateStyle:'short',timeStyle:'short'}):'';
+    const S_ = v=>({t:'s', v:String(v??'')});
+    const head = (medAvd)=>[...(medAvd?['Avdeling']:[]), 'EPJ-ID', 'Status', 'Behandlet / reservert av', 'Tidspunkt', ...l.sjekkliste.map(i=>`${i.nr}. ${i.tekst}`), 'Mangler sjekkpunkt', 'Notat / avvik', 'Utført manuelt av', 'Dato'];
+    const line = (r, medAvd)=>[...(medAvd?[r.avdeling]:[]), r.epjId, r.status, r.hvem, T(r.tidspunkt), ...r.sjekk.map((v,i)=>v?('✓'+(r.sjekkAv[i]?' '+r.sjekkAv[i]:'')):'☐'), r.mangler.join(', '), r.notat, '', ''];
+    const sheet = (rows, medAvd)=>{
+      const ws = XLSX.utils.aoa_to_sheet([head(medAvd), ...rows.map(r=>line(r,medAvd).map(S_))]);
+      ws['!cols'] = [...(medAvd?[{wch:24}]:[]), {wch:14},{wch:13},{wch:20},{wch:15}, ...l.sjekkliste.map(()=>({wch:14})), {wch:14},{wch:40},{wch:18},{wch:11}];
+      ws['!autofilter'] = {ref: XLSX.utils.encode_range({s:{r:0,c:0}, e:{r:rows.length, c:head(medAvd).length-1}})};
+      ws['!freeze'] = {xSplit:0, ySplit:1};
+      return ws;
+    };
+    const avd = [...new Set(l.rader.map(r=>r.avdeling))];
+    const cnt = rows=>{ const c={}; for (const r of rows) c[r.status]=(c[r.status]||0)+1; return c; };
+    const ST = ['Gjenstår','Pågår','Delvis ferdig','Avvik','Ferdig'];
+    const ov = [
+      [`Manuell migreringsliste${l.tittel?' – '+l.tittel:''}`],
+      [`Laget ${T(l.generert)}. ${l.rader.length} brukere i ${avd.length} avdelinger.`],
+      ['Bruk lista hvis systemet ikke er tilgjengelig. Kryss av sjekkpunktene (☐ → ✓), skriv hvem som gjorde jobben og dato, og legg det inn i systemet når det er oppe igjen.'],
+      [],
+      ['Sjekkpunkter'],
+      ...l.sjekkliste.map(i=>[`${i.nr}. ${i.tekst}${i.annen?' (kontrolleres av en annen enn den som gjorde punktet før)':''}`]),
+      [],
+      ['Avdeling', 'Brukere', ...ST],
+      ...avd.map(a=>{ const rows=l.rader.filter(r=>r.avdeling===a), c=cnt(rows); return [a, rows.length, ...ST.map(k=>c[k]||0)]; }),
+      ['Totalt', l.rader.length, ...ST.map(k=>cnt(l.rader)[k]||0)],
+    ];
+    const wsO = XLSX.utils.aoa_to_sheet(ov); wsO['!cols'] = [{wch:34},{wch:9},...ST.map(()=>({wch:13}))];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsO, 'Oversikt');
+    XLSX.utils.book_append_sheet(wb, sheet(l.rader, true), 'Alle brukere');
+    const used = new Set(['oversikt','alle brukere']);
+    for (const a of avd){
+      let n = (a||'Uten avdeling').replace(/[\\/?*\[\]:]/g,'-').slice(0,31).trim() || 'Avdeling', base = n, i = 2;
+      while (used.has(n.toLowerCase())){ const suf = ` (${i++})`; n = base.slice(0, 31-suf.length)+suf; }
+      used.add(n.toLowerCase());
+      XLSX.utils.book_append_sheet(wb, sheet(l.rader.filter(r=>r.avdeling===a), false), n);
+    }
+    XLSX.writeFile(wb, `migreringsliste-${new Date().toISOString().slice(0,10)}.xlsx`);
+    toast('Migreringslista er lastet ned.');
+  }catch(e){ toast(e.message||'Kunne ikke lage migreringslista.'); }
+  finally{ S.mlBusy = false; render(); }
+}
 function adminView(){
   if (!S.canEdit) return `<div class="empty">Kun for koordinator.</div>`;
   const all = rows();
@@ -1821,6 +1869,12 @@ function adminView(){
     infoskjerm: screenCard(),
     logg: logCard(),
     eksport: `<div>
+    <div class="card pad" style="margin-bottom:16px">
+      <h2>Manuell migreringsliste</h2>
+      <p class="sub" style="margin-top:-4px;line-height:1.6">Hele lista med status, hvem som har gjort hva, hvert sjekkpunkt (kvittert av hvem, eller åpent) og notater og avvik. Det som gjenstår står først i hver avdeling. Hvis systemet skulle falle ut, kan arbeidet fortsette på papir eller i Excel. Det er egne kolonner for hvem som gjorde jobben manuelt, og når.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" data-act="mlXlsx" ${all.length&&!S.mlBusy?'':'disabled'}>${S.mlBusy?'<span class="spin"></span> Lager fila …':IC.download+' Last ned som Excel'}</button><a class="btn ghost" href="/api/migreringsliste.csv" download>${IC.download} Last ned som CSV</a></div>
+      <p class="note-sm">Excel-fila har et oversiktsark med sjekkpunktene og status per avdeling, et ark med alle brukere og ett ark per avdeling, med filter på kolonnene. Last ned en ny kopi jevnlig, for eksempel ved slutten av hver dag. Fila inneholder notater, så oppbevar den trygt og slett den når den ikke trengs lenger.</p>
+    </div>
     <div class="card pad">
       <h2>Eksport og opprydding</h2>
       <p class="sub" style="margin-top:-4px">${fmt(all.length)} brukere i ${fmt(avdKeys().length)} avdelinger.</p>
@@ -2116,6 +2170,7 @@ const ACT = {
   logout: ()=>logout(),
   genPw: ()=>{ const el=$('#nuPw'); if (el){ el.value = genPassword(); el.focus(); el.select(); } },
   sampleXlsx: ()=>downloadSample(),
+  mlXlsx: ()=>downloadMigreringsliste(),
   goAdmin: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (location.hash==='#admin') route(); else location.hash='admin'; },
   uNew: ()=>{ S.newUserOpen = true; render(); setTimeout(()=>$('#nuName')?.focus(),30); },
   uNewClose: ()=>{ S.newUserOpen = false; render(); },

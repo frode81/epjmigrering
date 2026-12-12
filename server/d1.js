@@ -9,7 +9,7 @@ const sqlValue = (v) => {
   return "'" + s + "'"; // linjeskift er lov inne i en SQL-streng; lange kjeder av char(10) ville truffet SQLite sin uttrykksdybde ved gjenoppretting
 };
 // Tabeller som tas med i sikkerhetskopien (ikke økter, innloggingslenker, skjermlenker eller teller for innloggingsforsøk).
-const DUMP_TABLES = ['users', 'settings', 'avdelinger', 'brukere', 'logg'];
+const DUMP_TABLES = ['users', 'settings', 'avdelinger', 'brukere', 'logg', 'bilder'];
 
 export function d1Db(d1) {
   const bind = (sql, p = []) => d1.prepare(sql).bind(...p.map(param));

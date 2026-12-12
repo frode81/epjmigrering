@@ -18,6 +18,16 @@ import {
 export { parseAllow } from './ip.js';
 export const CLAIM_MS = 60 * 60 * 1000; // reservasjon av en bruker: 60 min
 const MAX_BRUKERE = 50000;
+const MAX_BILDE = 600 * 1024; // bytes etter dekoding; base64 i JSON holder seg under MAX_BODY
+const MAX_BILDER = 200, MAX_BILDER_PER_PUNKT = 4;
+const BILDE_ID = /^[A-Za-z0-9]{16,32}$/;
+/** Bildetype ut fra de første bytene (ikke det klienten påstår). Bare PNG, JPEG og WebP. */
+function imageType(b) {
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return 'image/png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 12 && String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP') return 'image/webp';
+  return null;
+}
 const MAX_BODY = 1024 * 1024;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const lcAscii = (s) => s.replace(/[A-Z]/g, (ch) => ch.toLowerCase()); // som SQLite sin COLLATE NOCASE: bare A–Z
@@ -631,14 +641,47 @@ export async function createApp(db, opts = {}) {
       const id = String(it?.id || ''), tekst = String(it?.tekst || '').trim().slice(0, 300);
       if (!CHECK_ID.test(id) || ids.has(id)) throw bad('Ugyldig sjekkpunkt-ID.');
       if (!tekst) continue;
-      ids.add(id); list.push(it.annen === true ? { id, tekst, annen: true } : { id, tekst });
+      // info: instruksjon som vises bak «i»-ikonet ved punktet (valgfri, ren tekst)
+      const info = typeof it.info === 'string' ? it.info.replace(/\r\n?/g, '\n').trim().slice(0, 2000) : '';
+      const bilder = Array.isArray(it.bilder) ? [...new Set(it.bilder.filter((b) => typeof b === 'string' && BILDE_ID.test(b)))].slice(0, MAX_BILDER_PER_PUNKT) : [];
+      ids.add(id); list.push({ id, tekst, ...(it.annen === true ? { annen: true } : {}), ...(info ? { info } : {}), ...(bilder.length ? { bilder } : {}) });
     }
+    // Bare bilder som finnes beholdes. Bilder ingen punkter bruker, slettes (med en times frist for opplastinger i et ulagret utkast).
+    const finnes = new Set((await db.all('SELECT id FROM bilder')).map((b) => b.id));
+    for (const it of list) if (it.bilder) { it.bilder = it.bilder.filter((b) => finnes.has(b)); if (!it.bilder.length) delete it.bilder; }
+    const brukt = new Set(list.flatMap((it) => it.bilder || []));
+    const ubrukte = [...finnes].filter((b) => !brukt.has(b));
     const upsert = 'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
-    await db.batch([[upsert, ['tittel', JSON.stringify(tittel.trim())]], [upsert, ['sjekkliste', JSON.stringify(list)]]]);
+    await db.batch([[upsert, ['tittel', JSON.stringify(tittel.trim())]], [upsert, ['sjekkliste', JSON.stringify(list)]],
+      ...ubrukte.map((b) => ['DELETE FROM bilder WHERE id = ? AND created_at < ?', [b, Date.now() - 3600e3]])]);
     await logEvent(c.get('user').id, null, 'oppsett endret');
     const cfg = await config();
     await hub.broadcast({ t: 'config', config: cfg });
     return c.json({ config: cfg });
+  });
+
+  // Bilder til instruksjonene. Opplasting: koordinator. Visning: alle innloggede (de vises i migreringsvisningen).
+  app.post('/api/bilder', auth, admin, async (c) => {
+    const data = bodyOf(c).data;
+    if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw bad('Ugyldig bilde.');
+    const buf = Buffer.from(data, 'base64');
+    if (!buf.length || buf.length > MAX_BILDE) throw bad(`Bildet er for stort (maks ${Math.round(MAX_BILDE / 1024)} kB).`);
+    const type = imageType(buf);
+    if (!type) throw bad('Bare PNG, JPEG og WebP er tillatt.');
+    if ((await db.get('SELECT COUNT(*) n FROM bilder')).n >= MAX_BILDER) throw bad(`Det er allerede ${MAX_BILDER} bilder. Fjern noen først.`);
+    const id = newToken().replace(/[^A-Za-z0-9]/g, '').slice(0, 24);
+    await db.run('INSERT INTO bilder(id, type, data, size, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)', [id, type, buf.toString('base64'), buf.length, Date.now(), c.get('user').id]);
+    await logEvent(c.get('user').id, null, 'bilde lastet opp', { id, type, kb: Math.round(buf.length / 1024) });
+    return c.json({ id });
+  });
+  app.get('/api/bilder/:id', auth, async (c) => {
+    const id = c.req.param('id');
+    const b = BILDE_ID.test(id) ? await db.get('SELECT type, data FROM bilder WHERE id = ?', [id]) : null;
+    if (!b) throw new HttpError(404, 'Fant ikke bildet.', 'not_found');
+    return c.body(Buffer.from(b.data, 'base64'), 200, {
+      'Content-Type': b.type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline',
+      'Cache-Control': 'private, max-age=86400', 'Cross-Origin-Resource-Policy': 'same-origin',
+    });
   });
 
   app.post('/api/import', auth, admin, async (c) => {
@@ -748,7 +791,7 @@ export async function createApp(db, opts = {}) {
         notat: o.notat || '', rad: o.rad,
       };
     }).sort((a, b) => a.avdeling.localeCompare(b.avdeling, 'nb') || ST_ORDER[a.statusKey] - ST_ORDER[b.statusKey] || a.rad - b.rad);
-    return { generert: now, tittel: cfg.tittel, tz, sjekkliste: items.map((i, n) => ({ nr: n + 1, tekst: i.tekst, annen: !!i.annen })), rader };
+    return { generert: now, tittel: cfg.tittel, tz, sjekkliste: items.map((i, n) => ({ nr: n + 1, tekst: i.tekst, annen: !!i.annen, info: i.info || '' })), rader };
   }
   app.get('/api/migreringsliste', auth, admin, notCrossSite, async (c) => {
     const l = await migreringsliste();

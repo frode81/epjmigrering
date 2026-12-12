@@ -307,6 +307,9 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   `behandlingstid_min` i CSV-eksporten.
 - **Notat og avvik:** markeres en bruker med notat som «Ferdig», spør appen om notatet gjelder et avvik. «Ferdig, ikke
   avvik» logges.
+- **Instruksjoner per sjekkpunkt:** under **Admin → Oppsett** kan hvert punkt få en instruksjonstekst og opptil fire bilder
+  (PNG, JPEG eller WebP; skaleres ned i nettleseren og lagres i databasen, maks 600 kB per bilde). Når man migrerer, vises
+  et **i**-ikon ved punktet som åpner instruksjonen. Bilder som ingen punkter bruker, slettes når oppsettet lagres.
 - **Manuell migreringsliste (koordinator):** **Admin → Eksport** laster ned hele lista som Excel (oversikt, alle brukere
   og ett ark per avdeling) eller CSV: status, hvem, hvert sjekkpunkt (✓ med navn, eller ☐), hva som mangler, notat/avvik
   og tomme kolonner for manuelt utført av og dato. Det som gjenstår står først. Brukes som reserve hvis systemet faller ut.

@@ -1011,7 +1011,8 @@ function curView(d, t){
       <div class="cprog"><span>${done} av ${items.length}</span><div class="bar"><span style="width:${items.length?done/items.length*100:0}%"></span></div></div>
     </div>
     ${warn}
-    <ul class="checks">${items.map((i,n)=>{ const b = checkBlock(d,e,items,n); return `<li><button class="check ${e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}><span class="box">${b?IC2.lock:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button></li>`; }).join('')}</ul>
+    <ul class="checks">${items.map((i,n)=>{ const b = checkBlock(d,e,items,n), hasInfo = !!(i.info || i.bilder?.length), open = hasInfo && S.infoOpen===i.id;
+      return `<li><div class="ckrow"><button class="check ${e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}><span class="box">${b?IC2.lock:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button>${hasInfo?`<button class="ckinfo${open?' on':''}" data-act="ckInfo" data-k="${esc(i.id)}" aria-expanded="${open?'true':'false'}" aria-controls="ckinfo-${esc(i.id)}" aria-label="Instruksjon: ${esc(i.tekst)}">${ICN.info}</button>`:''}</div>${open?`<div class="ckinfo-t" id="ckinfo-${esc(i.id)}" role="note">${i.info?`<div class="ckinfo-txt">${esc(i.info)}</div>`:''}${i.bilder?.length?`<div class="ckimgs">${i.bilder.map((bb,k)=>`<a href="/api/bilder/${esc(bb)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(bb)}" alt="Bilde ${k+1} til «${esc(i.tekst)}»" loading="lazy"></a>`).join('')}</div>`:''}</div>`:''}</li>`; }).join('')}</ul>
     <div class="note">${showNote
       ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" maxlength="5000" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
       : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
@@ -1790,7 +1791,7 @@ async function downloadMigreringsliste(){
       ['Bruk lista hvis systemet ikke er tilgjengelig. Kryss av sjekkpunktene (☐ → ✓), skriv hvem som gjorde jobben og dato, og legg det inn i systemet når det er oppe igjen.'],
       [],
       ['Sjekkpunkter'],
-      ...l.sjekkliste.map(i=>[`${i.nr}. ${i.tekst}${i.annen?' (kontrolleres av en annen enn den som gjorde punktet før)':''}`]),
+      ...l.sjekkliste.flatMap(i=>[[`${i.nr}. ${i.tekst}${i.annen?' (kontrolleres av en annen enn den som gjorde punktet før)':''}`], ...(i.info?[[`     ${i.info.replace(/\s*\n\s*/g,' · ')}`]]:[])]),
       [],
       ['Avdeling', 'Brukere', ...ST],
       ...avd.map(a=>{ const rows=l.rader.filter(r=>r.avdeling===a), c=cnt(rows); return [a, rows.length, ...ST.map(k=>c[k]||0)]; }),
@@ -1859,7 +1860,10 @@ function adminView(){
       <h2>Oppsett</h2>
       <div class="field"><label for="titleIn">Navn på migreringen (vises øverst og på dashboardet)</label><input class="input" id="titleIn" data-in="title" value="${esc(tittel)}" placeholder="F.eks. Gjøvik kommune – migrering til ny EPJ"></div>
       <div class="field"><label>Sjekkliste per bruker</label>
-        <div id="ckList">${items.map((it,i)=>`<div class="ci"><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}"><label class="ckann" title="Punktet må kvitteres av en annen enn den som kvitterte punktet over"><input type="checkbox" data-annen data-in="ck" ${it.annen?'checked':''} ${i===0?'disabled':''}> Annen person</label><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div>`).join('')}</div>
+        <p class="note-sm" style="margin:0 0 10px">Under hvert punkt kan du skrive en instruksjon: hva medarbeideren skal gjøre og sjekke. Den vises bak <b>i</b>-ikonet ved punktet når man migrerer.</p>
+        <div id="ckList">${items.map((it,i)=>`<div class="cib" data-key="ck-${esc(it.id)}" data-bilder="${esc((it.bilder||[]).join(','))}"><div class="ci"><span class="ci-nr num">${i+1}.</span><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}" aria-label="Sjekkpunkt ${i+1}"><label class="ckann" title="Punktet må kvitteres av en annen enn den som kvitterte punktet over"><input type="checkbox" data-annen data-in="ck" ${it.annen?'checked':''} ${i===0?'disabled':''}> Annen person</label><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div>
+          <textarea class="input ci-info" data-ckinfo data-in="ck" rows="2" maxlength="2000" aria-label="Instruksjon for punkt ${i+1}" placeholder="Instruksjon (valgfri), f.eks. hvor i ny EPJ dette gjøres og hva som må kontrolleres">${esc(it.info||'')}</textarea>
+          <div class="ci-imgs">${(it.bilder||[]).map(b=>`<span class="ci-img"><img src="/api/bilder/${esc(b)}" alt="Bilde til punkt ${i+1}" loading="lazy"><button class="iconbtn" data-act="ckImgDel" data-i="${i}" data-b="${esc(b)}" aria-label="Fjern bildet">${IC.close}</button></span>`).join('')}${(it.bilder||[]).length<4?`<label class="btn sm ghost ci-add${S.ckImgBusy===i?' busy':''}">${S.ckImgBusy===i?'<span class="spin"></span> Laster opp …':IC.plus+' Bilde'}<input type="file" class="hidden" accept="image/png,image/jpeg,image/webp" data-chg="ckImg" data-i="${i}" ${S.ckImgBusy!=null?'disabled':''}></label>`:''}</div></div>`).join('')}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="ckAdd">${IC.plus} Legg til punkt</button><button class="btn sm primary" data-act="cfgSave">Lagre oppsett</button>${S._ckDraft||S.titleDraft!=null?'<span class="note-sm" style="align-self:center">Ulagrede endringer</span>':''}</div>
       </div>
     </div>
@@ -1993,12 +1997,46 @@ async function runImport(){
   S.imp = {stage:'done', sum}; render();
 }
 function readCkInputs(){
-  return [...document.querySelectorAll('#ckList .ci')].map(row=>{
-    const el = row.querySelector('[data-ck]'), ann = row.querySelector('[data-annen]');
+  return [...document.querySelectorAll('#ckList .cib')].map(row=>{
+    const el = row.querySelector('[data-ck]'), ann = row.querySelector('[data-annen]'), info = row.querySelector('[data-ckinfo]');
     const it = {id:el.dataset.ck, tekst:el.value.trim()};
     if (ann && ann.checked && !ann.disabled) it.annen = true;
+    if (info && info.value.trim()) it.info = info.value.trim();
+    const bilder = (row.dataset.bilder||'').split(',').filter(Boolean);
+    if (bilder.length) it.bilder = bilder;
     return it;
   });
+}
+/** Skaler ned bildet i nettleseren (maks 1600 px, under 580 kB) og fjern metadata ved å tegne det på nytt. Gir base64 uten prefiks. */
+async function shrinkImage(file){
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Velg et bilde i PNG, JPEG eller WebP.');
+  if (file.size > 25*1024*1024) throw new Error('Bildet er for stort.');
+  const img = await createImageBitmap(file);
+  const LIMIT = 580*1024;
+  for (const max of [1600, 1280, 1000, 800]){
+    const k = Math.min(1, max/Math.max(img.width, img.height));
+    const cv = document.createElement('canvas'); cv.width = Math.round(img.width*k); cv.height = Math.round(img.height*k);
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,cv.width,cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+    for (const [type,q] of [['image/png'],['image/webp',.9],['image/jpeg',.88],['image/jpeg',.75]]){
+      const blob = await new Promise(r=>cv.toBlob(r, type, q));
+      if (blob && blob.type===type && blob.size <= LIMIT){
+        const b = new Uint8Array(await blob.arrayBuffer()); let bin = '';
+        for (let i=0;i<b.length;i+=0x8000) bin += String.fromCharCode(...b.subarray(i, i+0x8000));
+        return btoa(bin);
+      }
+    }
+  }
+  throw new Error('Klarte ikke å gjøre bildet lite nok.');
+}
+async function addCkImage(i, file){
+  if (!file) return;
+  S.ckImgBusy = i; render();
+  try{
+    const data = await shrinkImage(file);
+    const {id} = await api('POST','/api/bilder',{data});
+    const l = readCkInputs(); if (l[i]) l[i].bilder = [...(l[i].bilder||[]), id];
+    S.ckImgBusy = null; setCkDraft(l); toast('Bildet er lagt til. Husk å lagre oppsettet.');
+  }catch(e){ S.ckImgBusy = null; render(); toast(e.message||'Kunne ikke laste opp bildet.'); }
 }
 function setCkDraft(list){ S._ckDraft = list; S.config = {...(S.config||{}), sjekkliste:list}; render(); }
 async function saveConfig(){
@@ -2047,6 +2085,7 @@ const ACT = {
     closeCur(); render(); window.scrollTo({top:0});
   },
   check: t=>toggleCheck(t.dataset.k),
+  ckInfo: t=>{ S.infoOpen = S.infoOpen===t.dataset.k ? null : t.dataset.k; render(); },
   done: ()=>finish('ferdig'),
   delvis: ()=>finish('delvis'),
   avvik: ()=>finish('avvik'),
@@ -2163,6 +2202,7 @@ const ACT = {
   impAgain: impReset,
   impClose: impReset,
   ckAdd: ()=>{ const l=readCkInputs(); l.push({id:'k'+Date.now().toString(36), tekst:''}); setCkDraft(l); setTimeout(()=>{const ins=document.querySelectorAll('[data-ck]'); ins[ins.length-1]?.focus();},30); },
+  ckImgDel: t=>{ const l=readCkInputs(), it=l[+t.dataset.i]; if (it){ it.bilder=(it.bilder||[]).filter(b=>b!==t.dataset.b); if(!it.bilder.length) delete it.bilder; } setCkDraft(l); },
   ckDel: t=>{ const l=readCkInputs(); l.splice(+t.dataset.i,1); setCkDraft(l); },
   ckUp: t=>{ const l=readCkInputs(); const i=+t.dataset.i; if(i>0){[l[i-1],l[i]]=[l[i],l[i-1]];} setCkDraft(l); },
   cfgSave: ()=>saveConfig(),
@@ -2206,6 +2246,7 @@ const INP = {
 };
 const CHG = {
   file: t=>handleFile(t.files[0]),
+  ckImg: t=>{ addCkImage(+t.dataset.i, t.files[0]); t.value=''; },
   bulkFile: t=>{ handleBulkFile(t.files[0]); t.value=''; },
   impSheet: t=>{ S.imp.sheet=t.value; loadSheet(); render(); },
   impId: t=>{ S.imp.ci=+t.value; buildPreview(); render(); },

@@ -1857,8 +1857,8 @@ function adminView(){
   }
   const items = checklist();
   const tittel = S.titleDraft ?? S.config?.tittel ?? '';
-  const tab = ['users','import','ferdige','rapport','oppsett','infoskjerm','logg','eksport'].includes(S.admTab) ? S.admTab : 'import';
-  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi']];
+  const tab = ['users','import','ferdige','rapport','oppsett','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
+  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
   const body = {
     users: `${usersCard()}`,
     import: `<div>
@@ -1884,6 +1884,7 @@ function adminView(){
     </div>`,
     ferdige: doneCard(),
     rapport: rapportCard(),
+    om: omCard(),
     infoskjerm: screenCard(),
     logg: logCard(),
     eksport: `<div>
@@ -1904,6 +1905,66 @@ function adminView(){
   return `<div class="adm fade" data-key="v-admin">
     <div class="segctl adm-tabs" role="tablist">${TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?'on':''}" data-act="admTab" data-t="${k}">${l}</button>`).join('')}</div>
     <div data-key="adm-${tab}">${body}</div>
+  </div>`;
+}
+/** Admin → Om appen: hvordan appen er bygget, hvem som har laget den, og krav før bruk. Statisk innhold. */
+function omCard(){
+  const li = a => `<ul class="om-list">${a.map(x=>`<li>${x}</li>`).join('')}</ul>`;
+  const sec = (ic,t,html) => `<div class="card pad om-sec"><h3><span class="om-ic" aria-hidden="true">${ic}</span>${t}</h3>${html}</div>`;
+  return `<div class="om">
+    <div class="card pad om-hero">
+      <h2>Om EPJ-migrering</h2>
+      <p class="sub" style="margin:0">Et verktøy for å fordele, følge opp og kvittere ut den manuelle migreringen av brukere fra gammelt til nytt EPJ-system, avdeling for avdeling.</p>
+      <dl class="om-meta">
+        <div><dt>Utviklet av</dt><dd>Frode Røste</dd></div>
+        <div><dt>Kildekode</dt><dd>Node.js 22 og Hono, uten byggesteg i nettleseren</dd></div>
+        <div><dt>Lisens for tredjepartskode</dt><dd>hono (MIT), qrcode-generator (MIT), jsQR (Apache-2.0), SheetJS (Apache-2.0)</dd></div>
+      </dl>
+    </div>
+    <div class="om-warn" role="note">
+      <span class="om-ic" aria-hidden="true">${ICN.shield}</span>
+      <div>
+        <b>Laget for å kjøre internt i kommunens nettverk</b>
+        <p>Appen er ikke laget for å ligge åpent på internett. Den skal kjøres på kommunens egen server eller plattform, og kun kunne nås fra kommunens nett eller via VPN.</p>
+        <p><b>Kommunens IKT må gjennomgå og sikre løsningen før den tas i bruk.</b> Det gjelder blant annet:</p>
+        ${li([
+          'Risiko- og sårbarhetsvurdering (ROS), og vurdering av personvernkonsekvenser (DPIA) dersom det er aktuelt.',
+          'Drift bak HTTPS med kommunens sertifikat, og <code>COOKIE_SECURE=1</code>.',
+          'Begrensning av nettverkstilgang med brannmur, VPN eller <code>ALLOW_IPS</code>.',
+          'Krypteringsnøkkel for notater (<code>DATA_KEY</code>), oppbevart atskilt fra sikkerhetskopiene.',
+          'Kryptert disk, jevnlig sikkerhetskopi og test av gjenoppretting.',
+          'Rutiner for kontoer: én konto per person, og deaktivering når noen slutter.',
+          'Sletting av data når migreringen er ferdig.',
+        ])}
+      </div>
+    </div>
+    <div class="om-grid">
+      ${sec(IC.dash,'Oppbygging',li([
+        'Én server skrevet i Node.js med rammeverket Hono. Samme kode kan kjøres i Docker eller på Cloudflare Workers.',
+        'Nettsiden er ren JavaScript, HTML og CSS som serveres fra appen selv. Ingen skript eller skrifter hentes fra eksterne tjenester.',
+        'Endringer vises live hos alle innloggede via en åpen forbindelse (Server-Sent Events).',
+        'Excel-filer leses og lages i nettleseren. Ved import sendes bare EPJ-ID og avdeling til serveren.',
+      ]))}
+      ${sec(ICN.key,'Lagring',li([
+        'Alle data ligger i én SQLite-database: en fil på serverens disk i Docker, eller Cloudflare D1.',
+        'Databasen inneholder EPJ-ID-er, avdelinger, status, sjekkpunkter, notater, logg, kontoer og bilder til instruksjonene.',
+        'Navn, fødselsnummer og andre personopplysninger skal ikke legges inn. Appen kjenner bare EPJ-ID-en.',
+        'Sikkerhetskopi lastes ned fra Admin → Eksport og er hele databasen.',
+      ]))}
+      ${sec(ICN.shield,'Sikkerhetstiltak',li([
+        'Passord lagres som scrypt-hash, og innlogging begrenses etter gjentatte feil per IP og brukernavn.',
+        'Sesjoner er tilfeldige tokens i en HttpOnly-cookie. Bare en hash av tokenet lagres.',
+        'Notater, loggdetaljer og skjermlenker krypteres med AES-256-GCM når <code>DATA_KEY</code> er satt.',
+        'Roller kontrolleres på serveren for hvert kall. Alle endringer logges med hvem som gjorde dem.',
+        'Strenge sikkerhetsheadere (CSP, nosniff, ingen innramming) og vern mot CSRF.',
+        'Opplastede bilder kontrolleres for filtype og størrelse, og metadata fjernes før lagring.',
+      ]))}
+      ${sec(ICN.info,'Ansvar',li([
+        'Appen er et hjelpeverktøy for å organisere arbeidet. Det nye EPJ-systemet er alltid fasit.',
+        'Den som drifter appen, har ansvar for tilgang, sikkerhetskopi og sletting.',
+        'Last ned den manuelle migreringslisten jevnlig, slik at arbeidet kan fortsette hvis appen skulle falle ut.',
+      ]))}
+    </div>
   </div>`;
 }
 function downloadSample(){

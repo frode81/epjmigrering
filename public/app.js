@@ -1431,20 +1431,61 @@ function rapportCard(){
   const T = r.total, d = ms=>ms==null?'–':fmtDur(ms), dt = ms=>ms?new Date(ms).toLocaleDateString('nb-NO'):'–';
   const timer = ms=>fmt(Math.round(ms/360000)/10)+' t';
   const avdRow = (a, tot) => `<tr${tot?' class="rap-tot"':''}><td>${tot?'<b>Totalt</b>':esc(a.navn)}</td><td class="r num">${fmt(a.brukere)}</td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.delvis)}</td><td class="r num">${fmt(a.pagar+a.gjenstar)}</td><td class="r num"><b>${fmt(a.behandletPct)} %</b></td><td class="r num">${fmt(a.deltakere)}</td><td class="r num">${d(a.tid.snitt)}</td><td class="r num">${d(a.tid.median)}</td><td class="r num">${a.tid.sum?timer(a.tid.sum):'–'}</td></tr>`;
+  const C = a => ({ferdig:a.ferdig, delvis:a.delvis, avvik:a.avvik, pagar:a.pagar, ny:a.gjenstar, total:a.brukere});
+  const KEYS = ['ferdig','avvik','delvis','pagar','ny'];
+  const legend = c => `<div class="legend">${KEYS.map(k=>`<span><i class="seg-${k}"></i>${ST_LABEL[k]} <b class="num">${fmt(c[k])}</b> <span class="rsub">(${fmt(pct(c[k],c.total))} %)</span></span>`).join('')}</div>`;
+  // Fremdrift per avdeling: én stolpe per avdeling, mest behandlet øverst
+  const avdS = [...r.avdelinger].sort((a,b)=>b.behandletPct-a.behandletPct || a.navn.localeCompare(b.navn,'nb'));
+  const avdBars = avdS.length ? `<div class="hb">${avdS.map(a=>`<div class="hb-n" title="${esc(a.navn)}">${esc(a.navn)}</div><div class="hb-t">${segBar(C(a))}</div><div class="hb-v num"><b>${fmt(a.behandletPct)} %</b> <span class="rsub">${fmt(a.ferdig+a.avvik)}/${fmt(a.brukere)}</span></div>`).join('')}</div>` : '<div class="empty">Ingen avdelinger ennå.</div>';
+  // Behandlet per dag: kalenderdager fra første til siste dag med aktivitet (maks 31 siste)
+  let dagItems = [];
+  if (r.dager?.length){
+    const map = new Map(r.dager.map(x=>[x.dag, x]));
+    const d0 = new Date(r.dager[0].dag+'T12:00:00'), d1 = new Date(r.dager[r.dager.length-1].dag+'T12:00:00');
+    for (let d=new Date(d0); d<=d1; d.setDate(d.getDate()+1)){
+      const k = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`, x = map.get(k) || {ferdig:0, avvik:0};
+      dagItems.push({n:x.ferdig+x.avvik, label:`${d.getDate()}.${d.getMonth()+1}`, tip:`${d.toLocaleDateString('nb-NO',{weekday:'short',day:'numeric',month:'short'})}: ${fmt(x.ferdig+x.avvik)} behandlet (${fmt(x.ferdig)} ferdig, ${fmt(x.avvik)} avvik)`});
+    }
+    dagItems = dagItems.slice(-31);
+  }
+  const best = dagItems.reduce((m,x)=>x.n>m.n?x:m, {n:0});
+  // Tid per bruker per avdeling: snitt, lengst øverst
+  const tidS = r.avdelinger.filter(a=>a.tid.snitt!=null).sort((a,b)=>b.tid.snitt-a.tid.snitt);
+  const tidMax = Math.max(1, ...tidS.map(a=>a.tid.snitt));
+  const tidBars = tidS.length ? `<div class="hb">${tidS.map(a=>`<div class="hb-n" title="${esc(a.navn)}">${esc(a.navn)}</div><div class="hb-t"><div class="bar" data-tip="${esc(a.navn)}: snitt ${d(a.tid.snitt)}, median ${d(a.tid.median)} (${fmt(a.tid.malt)} målt)"><span class="hb-acc" style="width:${a.tid.snitt/tidMax*100}%"></span></div></div><div class="hb-v num"><b>${d(a.tid.snitt)}</b> <span class="rsub">median ${d(a.tid.median)}</span></div>`).join('')}</div>
+    ${T.tid.snitt!=null?`<p class="note-sm" style="margin:8px 0 0">Snitt for alle: <b>${d(T.tid.snitt)}</b> per bruker.</p>`:''}` : '<div class="empty">Ingen tidsmålinger ennå.</div>';
+  // Medarbeidere: flest behandlet øverst (topp 10)
+  const med = r.medarbeidere.filter(m=>m.behandlet+m.delvis>0).slice(0,10);
+  const medMax = Math.max(1, ...med.map(m=>m.ferdig+m.avvik+m.delvis));
+  const medBars = med.length ? `<div class="hb">${med.map(m=>`<div class="hb-n" title="${esc(m.navn)}">${esc(m.navn)}</div><div class="hb-t"><div class="bar bar-rel">${[['ferdig',m.ferdig],['avvik',m.avvik],['delvis',m.delvis]].filter(x=>x[1]>0).map(([k,v])=>`<span class="seg-${k}" style="width:${v/medMax*100}%" data-tip="${esc(m.navn)} · ${ST_LABEL[k]}: ${fmt(v)}"></span>`).join('')}</div></div><div class="hb-v num"><b>${fmt(m.behandlet)}</b> <span class="rsub">${m.tid.snitt!=null?'snitt '+d(m.tid.snitt):''}</span></div>`).join('')}</div>
+    ${r.medarbeidere.length>med.length?`<p class="note-sm" style="margin:8px 0 0">Viser de ${fmt(med.length)} mest aktive. Alle står i tabellen under.</p>`:''}` : '<div class="empty">Ingen har behandlet brukere ennå.</div>';
+  const P = T.brukere ? (T.ferdig+T.avvik)/T.brukere : 0, R = 52, Cc = 2*Math.PI*R;
   return `<div class="card pad rapport">${head}
+    <div class="rap-hero">
+      <div class="rap-ring" role="img" aria-label="${fmt(T.behandletPct)} prosent behandlet"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--surface)" stroke-width="12"/><circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--good)" stroke-width="12" stroke-linecap="${P>0&&P<1?'round':'butt'}" stroke-dasharray="${(Cc*P).toFixed(1)} ${Cc.toFixed(1)}" transform="rotate(-90 60 60)"/></svg><div class="rap-ring-v"><b class="num">${fmt(T.behandletPct)} %</b><span>behandlet</span></div></div>
+      <div class="rap-hero-b"><div class="rap-big"><b class="num">${fmt(T.ferdig+T.avvik)}</b> av ${fmt(T.brukere)} brukere er migrert</div>
+        <div class="rap-bigbar">${segBar(C(T))}</div>${legend(C(T))}</div>
+    </div>
     <div class="kpis" style="margin:14px 0">
       ${kpi('Migrert', fmt(T.ferdig+T.avvik), `${fmt(T.behandletPct)} % av ${fmt(T.brukere)} brukere`, 'var(--good)')}
-      ${kpi('Avvik', fmt(T.avvik), T.ferdig+T.avvik?pct(T.avvik,T.ferdig+T.avvik)+' % av behandlede':'–', 'var(--warn)')}
+      ${kpi('Avvik', fmt(T.avvik), T.ferdig+T.avvik?fmt(pct(T.avvik,T.ferdig+T.avvik))+' % av behandlede':'–', 'var(--warn)')}
       ${kpi('Gjenstår', fmt(T.gjenstar+T.pagar+T.delvis), `${fmt(T.delvis)} delvis · ${fmt(T.pagar)} pågår`, 'var(--rest)')}
       ${kpi('Ansatte deltatt', fmt(T.deltakere), `${fmt(T.arbeidsdager)} arbeidsdager`)}
       ${kpi('Tid per bruker', d(T.tid.snitt), T.tid.malt?`snitt · median ${d(T.tid.median)}`:'ingen målinger ennå')}
       ${kpi('Samlet tidsbruk', T.tid.sum?timer(T.tid.sum):'–', `${fmt(T.tid.malt)} brukere med målt tid`)}
     </div>
     <p class="note-sm">Periode: ${dt(T.forste)} – ${dt(T.siste)}. Tid per bruker er fra reservasjonen startet til brukeren ble markert ferdig eller avvik (øktene legges sammen hvis brukeren er behandlet flere ganger). Brukere behandlet før tidsmålingen kom, er ikke med i tidstallene.</p>
-    <h3 class="rap-h">Per avdeling</h3>
+    <div class="rap-grid">
+      <section class="rap-sec"><h3 class="rap-h">Fremdrift per avdeling</h3>${avdBars}</section>
+      <section class="rap-sec"><h3 class="rap-h">Behandlet per dag${best.n?` <span class="rsub">· beste dag ${fmt(best.n)}</span>`:''}</h3>${dagItems.length?barChart(dagItems,'Behandlede brukere per dag'):'<div class="empty">Ingen brukere behandlet ennå.</div>'}</section>
+      <section class="rap-sec"><h3 class="rap-h">Tid per bruker, per avdeling</h3>${tidBars}</section>
+      <section class="rap-sec"><h3 class="rap-h">Medarbeidere</h3>${medBars}<div class="legend" style="margin-top:10px"><span><i class="seg-ferdig"></i>Ferdig</span><span><i class="seg-avvik"></i>Avvik</span><span><i class="seg-delvis"></i>Delvis</span></div></section>
+    </div>
+    <h3 class="rap-h rap-detail">Detaljer</h3>
+    <h4 class="rap-h4">Per avdeling</h4>
     <div class="tbl-wrap"><table class="rap-tbl"><thead><tr><th>Avdeling</th><th class="r">Brukere</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Delvis</th><th class="r">Gjenstår</th><th class="r">Behandlet</th><th class="r">Ansatte</th><th class="r">Tid snitt</th><th class="r">Median</th><th class="r">Samlet</th></tr></thead>
       <tbody>${r.avdelinger.map(a=>avdRow(a)).join('')}${avdRow(T, true)}</tbody></table></div>
-    <h3 class="rap-h">Per medarbeider</h3>
+    <h4 class="rap-h4">Per medarbeider</h4>
     ${r.medarbeidere.length?`<div class="tbl-wrap"><table class="rap-tbl"><thead><tr><th>Medarbeider</th><th class="r">Behandlet</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Delvis</th><th class="r">Tid snitt</th><th class="r">Median</th><th>Første</th><th>Siste</th></tr></thead>
       <tbody>${r.medarbeidere.map(m=>`<tr><td>${esc(m.navn)}</td><td class="r num"><b>${fmt(m.behandlet)}</b></td><td class="r num">${fmt(m.ferdig)}</td><td class="r num">${fmt(m.avvik)}</td><td class="r num">${fmt(m.delvis)}</td><td class="r num">${d(m.tid.snitt)}</td><td class="r num">${d(m.tid.median)}</td><td class="rsub">${dt(m.forste)}</td><td class="rsub">${dt(m.siste)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Ingen har behandlet brukere ennå.</div>'}
   </div>`;

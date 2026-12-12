@@ -13,7 +13,9 @@ export function returnsRows(sql) {
   return /^\s*(SELECT|WITH|PRAGMA)\b/i.test(sql) || /\bRETURNING\b/i.test(sql);
 }
 
-/** Kjør mange setninger i batcher på maks `size`. Hver batch er atomisk for seg, ikke hele lista. */
+/** Kjør mange setninger i batcher på maks `size`. Hver batch er atomisk for seg, ikke hele lista. Returnerer resultatet for hver setning. */
 export async function batchChunked(db, stmts, size = 400) {
-  for (let i = 0; i < stmts.length; i += size) await db.batch(stmts.slice(i, i + size));
+  const out = [];
+  for (let i = 0; i < stmts.length; i += size) out.push(...await db.batch(stmts.slice(i, i + size)));
+  return out;
 }

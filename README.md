@@ -375,7 +375,7 @@ enheter som er godkjent for dette.
 - Sesjoner er tilfeldige 256-bit tokens i en `HttpOnly`, `SameSite=Lax` cookie (med `COOKIE_SECURE=1` også `Secure`, og cookien heter da `__Host-epjmig_sid`, som nettleseren bare godtar fra nøyaktig dette nettstedet; ved bytte til HTTPS må alle logge inn på nytt). Bare **SHA-256 av tokenet** lagres i databasen. De varer 14 dager med glidende utløp, og et nytt token utstedes ved hver innlogging.
 - Deaktivering eller nytt passord logger kontoen ut på alle enheter umiddelbart og avslutter åpne live-forbindelser. Når du bytter eget passord, logges de andre enhetene ut.
 - **Engangslenke/QR for innlogging:** 256-bit token, virker én gang, utløper etter 24 timer, erstattes av en ny lenke og slettes ved deaktivering eller nytt passord. Tokenet ligger i URL-fragmentet (`#inn=…`) som aldri sendes til serveren, fjernes fra adressefeltet med en gang, og bare SHA-256 av det lagres. QR-koden lages i nettleseren.
-- Rate-limiting i minnet: maks 10 feil per IP og brukernavn per 15 minutter for innlogging, innloggingslenker, bytte av passord og skjermlenker. Tabellen har en øvre grense på 20 000 rader; når den er full, avvises forsøk fra nye kombinasjoner av IP og brukernavn (fail closed) til utløpte rader er ryddet bort, mens kjente kombinasjoner fortsatt telles.
+- Begrensning av forsøk (lagret i databasen) for innlogging, innloggingslenker, bytte av passord og skjermlenker: maks 10 feil per IP og brukernavn, og maks 100 feil per IP uansett brukernavn (IPv6 telles per /64), per 15 minutter. Vellykkede forsøk teller ikke. Brukernavnet normaliseres (mellomrom og store/små bokstaver) før det telles. Tabellen har en øvre grense på 20 000 rader. Når den er full, lages det ingen nye rader per brukernavn, men grensen per IP gjelder fortsatt, så ingen kan stenge andre ute ved å fylle tabellen.
 
 ### Kryptering av notater
 Sett `DATA_KEY` (eller `DATA_KEY_FILE`) så krypteres **notater, historikkdetaljer og skjermlenkene** i databasen med
@@ -420,7 +420,7 @@ for å få sikkerhetsoppdateringer i Node og basisimaget.
 
 ### Kjente begrensninger
 - Ingen tofaktorinnlogging. Beskytt appen med nettverkstilgang (`ALLOW_IPS`, VPN eller brannmur) hvis den skal nås utenfor interne nett.
-- Innloggingsbegrensningen (10 feil per IP/brukernavn per 15 min) ligger i databasen, så den gjelder også etter omstart og på tvers av Cloudflare-instanser.
+- Innloggingsbegrensningen (10 feil per IP/brukernavn og 100 per IP per 15 min) ligger i databasen, så den gjelder også etter omstart og på tvers av Cloudflare-instanser. Deler mange en offentlig IP (NAT), deler de også grensen per IP.
 - Notater lagres i klartekst hvis `DATA_KEY` ikke er satt (se Kryptering av notater). EPJ-ID-er og status lagres alltid i klartekst. Bruk diskkryptering på serveren/volumet.
 - En sikkerhetskopi inneholder passord-hasher og notater (krypterte hvis `DATA_KEY` er satt). Behandle den som sensitiv.
 - Førstegangsoppsettet er åpent til første koordinator er opprettet.

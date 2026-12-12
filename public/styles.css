@@ -634,3 +634,5 @@ tr.fill td{border:0;visibility:hidden}
 }
 .hb-t .bar span:last-child{border-top-right-radius:var(--r-xs);border-bottom-right-radius:var(--r-xs)}
 @media (max-width:600px){.hb{grid-template-columns:1fr auto;row-gap:4px}.hb-n{grid-column:1/-1;max-width:none;margin-top:6px}.hb-v{min-width:0}}
+
+@media (min-width:1000px){.rap-grid .rap-wide{grid-column:1/-1}}

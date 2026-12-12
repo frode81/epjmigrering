@@ -730,14 +730,12 @@ export async function createApp(db, opts = {}) {
   /** Status, tidsbruk og deltakelse per avdeling og totalt. Bygges fra brukere (status og tid) og loggen (hvem som har deltatt). */
   async function rapport() {
     const now = Date.now();
-    const [cfg, avd, us, rows, delt, deltAlle, sist] = await Promise.all([
-      config(), avdMap(), userNames(),
+    const [cfg, avd, rows, delt, deltAlle] = await Promise.all([
+      config(), avdMap(),
       db.all('SELECT avd_id, status, claim_by, claim_until, done_by, done_at, tid_ms FROM brukere'),
       db.all('SELECT DISTINCT b.avd_id, l.user_id FROM logg l JOIN brukere b ON b.epj_id = l.epj_id WHERE l.user_id IS NOT NULL'),
       db.all('SELECT DISTINCT user_id FROM logg WHERE epj_id IS NOT NULL AND user_id IS NOT NULL'),
-      db.all('SELECT user_id, MAX(at) at, MIN(at) fra FROM logg WHERE epj_id IS NOT NULL AND user_id IS NOT NULL GROUP BY user_id'),
     ]);
-    const names = Object.fromEntries(us.map((u) => [u.id, u.name]));
     const dag = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: tz }); // ÅÅÅÅ-MM-DD
     const tidOf = (list) => {
       const v = list.filter((r) => (r.status === 'ferdig' || r.status === 'avvik') && r.tid_ms != null).map((r) => r.tid_ms).sort((a, b) => a - b);
@@ -764,23 +762,13 @@ export async function createApp(db, opts = {}) {
     for (const d of delt) deltAvd.set(d.avd_id, (deltAvd.get(d.avd_id) || 0) + 1);
     const avdelinger = [...byAvd.entries()].map(([id, list]) => ({ navn: avd[id]?.navn ?? String(id), ...summary(list, deltAvd.get(id) || 0) }))
       .sort((a, b) => a.navn.localeCompare(b.navn, 'nb'));
-    const sistMap = Object.fromEntries(sist.map((x) => [x.user_id, x]));
-    const per = new Map();
-    for (const r of rows) if (r.done_by && r.status !== 'ny') { if (!per.has(r.done_by)) per.set(r.done_by, []); per.get(r.done_by).push(r); }
-    const ids = new Set([...per.keys(), ...deltAlle.map((d) => d.user_id)]);
-    const medarbeidere = [...ids].map((id) => {
-      const list = per.get(id) || [];
-      return { navn: names[id] ?? 'Ukjent', behandlet: list.filter((r) => r.status === 'ferdig' || r.status === 'avvik').length,
-        ferdig: list.filter((r) => r.status === 'ferdig').length, avvik: list.filter((r) => r.status === 'avvik').length, delvis: list.filter((r) => r.status === 'delvis').length,
-        tid: tidOf(list), forste: sistMap[id]?.fra ?? null, siste: sistMap[id]?.at ?? null };
-    }).sort((a, b) => b.behandlet - a.behandlet || a.navn.localeCompare(b.navn, 'nb'));
     const perDag = new Map();
     for (const r of rows) if (r.done_at > 0 && (r.status === 'ferdig' || r.status === 'avvik')) {
       const k = dag(r.done_at), d = perDag.get(k) || { dag: k, ferdig: 0, avvik: 0 };
       d[r.status]++; perDag.set(k, d);
     }
     const dager = [...perDag.values()].sort((a, b) => a.dag.localeCompare(b.dag));
-    return { generert: now, tittel: cfg.tittel, tz, total: summary(rows, deltAlle.length), avdelinger, medarbeidere, dager };
+    return { generert: now, tittel: cfg.tittel, tz, total: summary(rows, deltAlle.length), avdelinger, dager };
   }
   app.get('/api/rapport', auth, admin, async (c) => c.json(await rapport()));
   app.get('/api/rapport.csv', auth, admin, notCrossSite, async (c) => {
@@ -793,8 +781,6 @@ export async function createApp(db, opts = {}) {
       lines.push([a.navn, a.brukere, a.ferdig, a.avvik, a.delvis, a.pagar, a.gjenstar, String(a.behandletPct).replace('.', ','), a.deltakere, a.arbeidsdager, t(a.forste), t(a.siste),
         min(a.tid.snitt), min(a.tid.median), String(Math.round(a.tid.sum / 360000) / 10).replace('.', ','), a.tid.malt].map(cell).join(';'));
     }
-    lines.push('', ['medarbeider', 'behandlet', 'ferdig', 'avvik', 'delvis', 'tid_snitt_min', 'tid_median_min', 'forste_aktivitet', 'siste_aktivitet'].join(';'));
-    for (const m of r.medarbeidere) lines.push([m.navn, m.behandlet, m.ferdig, m.avvik, m.delvis, min(m.tid.snitt), min(m.tid.median), t(m.forste), t(m.siste)].map(cell).join(';'));
     await logEvent(c.get('user').id, null, 'rapport eksportert (CSV)');
     return c.body('\ufeff' + lines.join('\r\n'), 200, {
       'Content-Type': 'text/csv; charset=utf-8',
@@ -803,15 +789,21 @@ export async function createApp(db, opts = {}) {
   });
 
   /* ---------------- admin: kontoer ---------------- */
+  // SQL-betingelse (på tabellen users): kontoen har reservert, behandlet eller endret en bruker.
+  const HAR_AKTIVITET = `EXISTS (SELECT 1 FROM brukere b WHERE b.claim_by = users.id OR b.done_by = users.id)
+    OR EXISTS (SELECT 1 FROM logg l WHERE l.user_id = users.id AND l.epj_id IS NOT NULL)`;
   app.get('/api/users', auth, admin, async (c) => {
-    const [counts, users, presence] = await Promise.all([
+    const [counts, users, presence, brukt] = await Promise.all([
       db.all(`SELECT done_by id, COUNT(*) n FROM brukere WHERE status IN ('ferdig','avvik') AND done_by IS NOT NULL GROUP BY done_by`),
       db.all('SELECT id, username, name, role, active, created_at, last_login FROM users ORDER BY name COLLATE NOCASE'),
       hub.presence(),
+      db.all(`SELECT claim_by id FROM brukere WHERE claim_by IS NOT NULL UNION SELECT done_by FROM brukere WHERE done_by IS NOT NULL
+        UNION SELECT user_id FROM logg WHERE epj_id IS NOT NULL AND user_id IS NOT NULL`),
     ]);
     const done = Object.fromEntries(counts.map((r) => [r.id, r.n]));
+    const aktiv = new Set(brukt.map((r) => r.id));
     // «Online» = har appen åpen nå (aktiv live-forbindelse). Skjermlenker teller ikke.
-    return c.json({ users: users.map((u) => { const conns = u.active ? presence.users[u.id] || [] : []; return { ...u, active: !!u.active, behandlet: done[u.id] || 0, online: conns.length > 0, conns }; }) });
+    return c.json({ users: users.map((u) => { const conns = u.active ? presence.users[u.id] || [] : []; return { ...u, active: !!u.active, behandlet: done[u.id] || 0, ubrukt: !aktiv.has(u.id), online: conns.length > 0, conns }; }) });
   });
 
   app.post('/api/users', auth, admin, async (c) => {
@@ -901,6 +893,34 @@ export async function createApp(db, opts = {}) {
     }
     if (out.length) await logEvent(me.id, null, 'nye startpassord', { antall: out.length, brukernavn: out.map((u) => u.username) });
     return c.json({ created: out, errors: [] });
+  });
+
+  // Sletting av kontoer som aldri har registrert noe arbeid (f.eks. fra en masseimport som ikke ble brukt). En konto som har
+  // reservert, behandlet eller endret en bruker, kan bare deaktiveres, så loggen alltid viser hvem som gjorde hva.
+  // Kravene sjekkes i selve DELETE-setningen, så en konto som reserverer en bruker samtidig ikke blir slettet.
+  app.post('/api/users/slett', auth, admin, async (c) => {
+    const me = c.get('user');
+    const ids = bodyOf(c).ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 200) throw bad('Velg 1–200 kontoer.');
+    const slettet = [], hoppet = [];
+    for (const id of new Set(ids.map(Number))) {
+      if (!Number.isInteger(id)) continue;
+      const u = await db.get('SELECT id, name, username, role FROM users WHERE id = ?', [id]);
+      if (!u) continue;
+      if (id === me.id) { hoppet.push({ id, name: u.name, grunn: 'Du kan ikke slette din egen konto.' }); continue; }
+      const r = await db.run(`DELETE FROM users WHERE id = ? AND NOT (${HAR_AKTIVITET})
+        AND (role <> 'admin' OR (SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1 AND id <> ?) > 0)`, [id, id]);
+      if (!r.changes) { hoppet.push({ id, name: u.name, grunn: 'Kontoen har registrert arbeid. Deaktiver den i stedet.' }); continue; }
+      // CASCADE tar disse også, men vi rydder eksplisitt i tilfelle fremmednøkler ikke håndheves.
+      await db.batch([['DELETE FROM sessions WHERE user_id = ?', [id]], ['DELETE FROM login_tokens WHERE user_id = ?', [id]]]);
+      await hub.kick(id);
+      slettet.push(u);
+    }
+    if (slettet.length) {
+      await logEvent(me.id, null, 'kontoer slettet', { antall: slettet.length, kontoer: slettet.map((u) => `${u.name} (${u.username})`) });
+      await hub.broadcast({ t: 'users', users: await userNames() });
+    }
+    return c.json({ slettet: slettet.map((u) => u.id), hoppet });
   });
 
   /** Kontoen med gitt ID, eller 404. */

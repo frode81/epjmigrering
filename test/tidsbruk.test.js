@@ -109,8 +109,7 @@ test('rapport: status, tidsbruk og deltakere per avdeling og totalt, bare for ko
   assert.ok(T.tid.malt >= 2 && T.tid.snitt > 0 && T.tid.median > 0);
   assert.equal(r.data.avdelinger.length, 2);
   assert.equal(r.data.avdelinger.reduce((a, x) => a + x.brukere, 0), 5);
-  const kari = r.data.medarbeidere.find((m) => m.navn === 'Kari Test');
-  assert.ok(kari && kari.behandlet >= 1);
+  assert.equal(r.data.medarbeidere, undefined); // rapporten handler om avdelinger, ikke enkeltpersoner
   const D = r.data.dager;
   assert.ok(D.length >= 1 && D.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.dag)));
   assert.equal(D.reduce((a, d) => a + d.ferdig, 0), T.ferdig);
@@ -120,7 +119,7 @@ test('rapport: status, tidsbruk og deltakere per avdeling og totalt, bare for ko
   assert.equal(csv.status, 200);
   assert.match(csv.data, /avdeling;brukere;ferdig/);
   assert.match(csv.data, /TOTALT;5;/);
-  assert.match(csv.data, /medarbeider;behandlet/);
+  assert.doesNotMatch(csv.data, /medarbeider/);
 });
 
 test('startpassord og brukernavn lages riktig', () => {

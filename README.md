@@ -277,7 +277,9 @@ med `DATA_KEY=…` og `COOKIE_SECURE=0` (lokal utvikling går over http).
    navn, og eventuelt brukernavn og rolle, og laster den opp igjen. Du kan også lime inn lista rett fra Excel. Lista vises
    før kontoene opprettes. Alle får et startpassord, og du kan skrive ut én lapp per person eller laste
    ned lista. Passordene vises bare der og da. Startpassordet må byttes ved første innlogging. **Nye startpassord**
-   lager nye passord for alle som ikke har logget inn ennå.
+   lager nye passord for alle som ikke har logget inn ennå. Kontoer som aldri har reservert eller behandlet en bruker,
+   kan slettes (enkeltvis med søppelbøtta, eller alle på én gang med **Slett ubrukte**). Kontoer med registrert arbeid kan
+   bare deaktiveres, så loggen alltid viser hvem som gjorde hva.
 3. **Admin → Oppsett:** gi migreringen et navn og tilpass sjekklisten.
 4. Medarbeiderne åpner `…/#migrer` (mobil) og trykker «Hent neste bruker». Oversikten ligger på `…/#dashboard`.
 5. **Admin → Eksport og sikkerhetskopi:** last ned status som CSV (semikolon, UTF-8, åpnes rett i Excel) eller en komplett sikkerhetskopi.
@@ -306,7 +308,8 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 - **Notat og avvik:** markeres en bruker med notat som «Ferdig», spør appen om notatet gjelder et avvik. «Ferdig, ikke
   avvik» logges.
 - **Rapport (koordinator):** **Admin → Rapport** viser status per avdeling og totalt: migrert, avvik, delvis, gjenstår,
-  hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), og en tabell per medarbeider.
+  hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), med grafer for fremdrift, behandlet per dag og tid per
+  avdeling. Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.
   Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
 
 ## Roller

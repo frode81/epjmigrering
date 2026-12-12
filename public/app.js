@@ -978,7 +978,7 @@ function migView(){
     if (resume) dock = `<button class="btn primary grow" data-act="next" ${S.busy?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':'Fortsett med '+esc(resume.epjId)+' '+IC.arrow}</button>`;
     else dock = `<button class="btn primary grow" data-act="next" ${S.busy||!nLeft||S.readOnly?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':(nLeft?(qm==='delvis'?'Hent neste delvis ferdige ':'Hent neste bruker ')+IC.arrow:'Ingen flere her 🎉')}</button>`;
   }
-  return `<div class="mig${d?' cur':''}${d&&infoItem()?' withinfo':''}" data-key="v-migrer">
+  return `<div class="mig${d?' cur':''}" data-key="v-migrer">
     <div class="appbar">
       ${d?`<button class="iconbtn" data-act="back" aria-label="Tilbake til hovedsiden">${IC2.back}</button>`:''}
       <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
@@ -1027,11 +1027,11 @@ function infoItem(){ return S.infoOpen ? checklist().find(i=>i.id===S.infoOpen &
 function ckPanel(){
   const it = infoItem(); if (!it) return '';
   const n = checklist().indexOf(it)+1;
-  return `<div class="ckpanel-bg" data-act="ckInfoClose" aria-hidden="true"></div>
-  <aside class="ckpanel" id="ckpanel" role="complementary" aria-label="Instruksjon for punkt ${n}">
-    <div class="ckpanel-h"><div><div class="ckpanel-k">Instruksjon · punkt ${n}</div><h3>${esc(it.tekst)}</h3></div><button class="iconbtn" data-act="ckInfoClose" aria-label="Lukk instruksjonen">${IC.close}</button></div>
-    <div class="ckpanel-b">${it.info?`<div class="ckinfo-txt">${esc(it.info)}</div>`:''}${it.bilder?.length?`<div class="ckimgs">${it.bilder.map((bb,k)=>`<a href="/api/bilder/${esc(bb)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(bb)}" alt="Bilde ${k+1} til «${esc(it.tekst)}»" loading="lazy"></a>`).join('')}</div>`:''}</div>
-  </aside>`;
+  return `<div class="sheet-bg ckdlg-bg" data-act="ckInfoClose"><div class="sheet ckdlg" data-act="noop" id="ckpanel" role="dialog" aria-modal="true" aria-labelledby="ckDlgH">
+    <div class="sheet-h"><div><div class="ckpanel-k">Instruksjon · punkt ${n}</div><h3 id="ckDlgH">${esc(it.tekst)}</h3></div><button class="iconbtn" data-act="ckInfoClose" aria-label="Lukk instruksjonen">${IC.close}</button></div>
+    <div class="sheet-b ckpanel-b">${it.info?`<div class="ckinfo-txt">${esc(it.info)}</div>`:''}${it.bilder?.length?`<div class="ckimgs">${it.bilder.map((bb,k)=>`<a href="/api/bilder/${esc(bb)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(bb)}" alt="Bilde ${k+1} til «${esc(it.tekst)}»" loading="lazy"></a>`).join('')}</div>`:''}</div>
+    <div class="ckedit-f"><button class="btn primary" data-act="ckInfoClose">Lukk</button></div>
+  </div></div>`;
 }
 function sheetView(all, t){
   if (S.sheet==='avd'){
@@ -1875,8 +1875,8 @@ function adminView(){
       <h2>Oppsett</h2>
       <div class="field"><label for="titleIn">Navn på migreringen (vises øverst og på dashboardet)</label><input class="input" id="titleIn" data-in="title" value="${esc(tittel)}" placeholder="F.eks. Gjøvik kommune – migrering til ny EPJ"></div>
       <div class="field"><label>Sjekkliste per bruker</label>
-        <p class="note-sm" style="margin:0 0 10px">Hvert punkt kan ha en instruksjon med tekst og bilder: hva medarbeideren skal gjøre og sjekke. Den vises i et panel ved siden av når man trykker på <b>i</b>-ikonet under migreringen.</p>
-        <div id="ckList">${items.map((it,i)=>`<div class="cib" data-key="ck-${esc(it.id)}" data-bilder="${esc((it.bilder||[]).join(','))}" data-info="${esc(it.info||'')}"><div class="ci"><span class="ci-nr num">${i+1}.</span><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}" aria-label="Sjekkpunkt ${i+1}"><label class="ckann" title="Punktet må kvitteres av en annen enn den som kvitterte punktet over"><input type="checkbox" data-annen data-in="ck" ${it.annen?'checked':''} ${i===0?'disabled':''}> Annen person</label><button class="btn sm ghost ci-ins${it.info||it.bilder?.length?' has':''}" data-act="ckEdit" data-i="${i}" aria-label="Instruksjon for punkt ${i+1}${it.info||it.bilder?.length?' (har instruksjon)':''}">${ICN.info} ${it.info||it.bilder?.length?`Instruksjon${it.bilder?.length?` · ${it.bilder.length} ${it.bilder.length===1?'bilde':'bilder'}`:''}`:'Legg til instruksjon'}</button><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div></div>`).join('')}</div>
+        <p class="note-sm" style="margin:0 0 10px">Hvert punkt kan ha en instruksjon med tekst og bilder: hva medarbeideren skal gjøre og sjekke. Trykk på <b>i</b>-ikonet ved punktet for å legge den til. Under migreringen åpnes den i en dialogboks fra det samme ikonet.</p>
+        <div id="ckList">${items.map((it,i)=>`<div class="cib" data-key="ck-${esc(it.id)}" data-bilder="${esc((it.bilder||[]).join(','))}" data-info="${esc(it.info||'')}"><div class="ci"><span class="ci-nr num">${i+1}.</span><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}" aria-label="Sjekkpunkt ${i+1}"><label class="ckann" title="Punktet må kvitteres av en annen enn den som kvitterte punktet over"><input type="checkbox" data-annen data-in="ck" ${it.annen?'checked':''} ${i===0?'disabled':''}> Annen person</label><button class="iconbtn ci-ins${it.info||it.bilder?.length?' has':''}" data-act="ckEdit" data-i="${i}" data-tip="${it.info||it.bilder?.length?`Rediger instruksjon${it.bilder?.length?` (${it.bilder.length} ${it.bilder.length===1?'bilde':'bilder'})`:''}`:'Legg til instruksjon'}" aria-label="${it.info||it.bilder?.length?'Rediger instruksjon':'Legg til instruksjon'} for punkt ${i+1}">${ICN.info}</button><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div></div>`).join('')}</div>
         ${S.ckEdit?ckEditDialog():''}
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="ckAdd">${IC.plus} Legg til punkt</button><button class="btn sm primary" data-act="cfgSave">Lagre oppsett</button>${S._ckDraft||S.titleDraft!=null?'<span class="note-sm" style="align-self:center">Ulagrede endringer</span>':''}</div>
       </div>
@@ -2117,7 +2117,7 @@ const ACT = {
   },
   check: t=>toggleCheck(t.dataset.k),
   ckInfo: t=>{ S.infoOpen = S.infoOpen===t.dataset.k ? null : t.dataset.k; render(); },
-  ckInfoClose: ()=>{ S.infoOpen = null; render(); },
+  ckInfoClose: ()=>{ const k = S.infoOpen; S.infoOpen = null; render(); document.querySelector(`[data-act="ckInfo"][data-k="${CSS.escape(k||'')}"]`)?.focus(); },
   done: ()=>finish('ferdig'),
   delvis: ()=>finish('delvis'),
   avvik: ()=>finish('avvik'),

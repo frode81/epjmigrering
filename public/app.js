@@ -1454,11 +1454,6 @@ function rapportCard(){
   const tidMax = Math.max(1, ...tidS.map(a=>a.tid.snitt));
   const tidBars = tidS.length ? `<div class="hb">${tidS.map(a=>`<div class="hb-n" title="${esc(a.navn)}">${esc(a.navn)}</div><div class="hb-t"><div class="bar" data-tip="${esc(a.navn)}: snitt ${d(a.tid.snitt)}, median ${d(a.tid.median)} (${fmt(a.tid.malt)} målt)"><span class="hb-acc" style="width:${a.tid.snitt/tidMax*100}%"></span></div></div><div class="hb-v num"><b>${d(a.tid.snitt)}</b> <span class="rsub">median ${d(a.tid.median)}</span></div>`).join('')}</div>
     ${T.tid.snitt!=null?`<p class="note-sm" style="margin:8px 0 0">Snitt for alle: <b>${d(T.tid.snitt)}</b> per bruker.</p>`:''}` : '<div class="empty">Ingen tidsmålinger ennå.</div>';
-  // Medarbeidere: flest behandlet øverst (topp 10)
-  const med = r.medarbeidere.filter(m=>m.behandlet+m.delvis>0).slice(0,10);
-  const medMax = Math.max(1, ...med.map(m=>m.ferdig+m.avvik+m.delvis));
-  const medBars = med.length ? `<div class="hb">${med.map(m=>`<div class="hb-n" title="${esc(m.navn)}">${esc(m.navn)}</div><div class="hb-t"><div class="bar bar-rel">${[['ferdig',m.ferdig],['avvik',m.avvik],['delvis',m.delvis]].filter(x=>x[1]>0).map(([k,v])=>`<span class="seg-${k}" style="width:${v/medMax*100}%" data-tip="${esc(m.navn)} · ${ST_LABEL[k]}: ${fmt(v)}"></span>`).join('')}</div></div><div class="hb-v num"><b>${fmt(m.behandlet)}</b> <span class="rsub">${m.tid.snitt!=null?'snitt '+d(m.tid.snitt):''}</span></div>`).join('')}</div>
-    ${r.medarbeidere.length>med.length?`<p class="note-sm" style="margin:8px 0 0">Viser de ${fmt(med.length)} mest aktive. Alle står i tabellen under.</p>`:''}` : '<div class="empty">Ingen har behandlet brukere ennå.</div>';
   const P = T.brukere ? (T.ferdig+T.avvik)/T.brukere : 0, R = 52, Cc = 2*Math.PI*R;
   return `<div class="card pad rapport">${head}
     <div class="rap-hero">
@@ -1478,16 +1473,11 @@ function rapportCard(){
     <div class="rap-grid">
       <section class="rap-sec"><h3 class="rap-h">Fremdrift per avdeling</h3>${avdBars}</section>
       <section class="rap-sec"><h3 class="rap-h">Behandlet per dag${best.n?` <span class="rsub">· beste dag ${fmt(best.n)}</span>`:''}</h3>${dagItems.length?barChart(dagItems,'Behandlede brukere per dag'):'<div class="empty">Ingen brukere behandlet ennå.</div>'}</section>
-      <section class="rap-sec"><h3 class="rap-h">Tid per bruker, per avdeling</h3>${tidBars}</section>
-      <section class="rap-sec"><h3 class="rap-h">Medarbeidere</h3>${medBars}<div class="legend" style="margin-top:10px"><span><i class="seg-ferdig"></i>Ferdig</span><span><i class="seg-avvik"></i>Avvik</span><span><i class="seg-delvis"></i>Delvis</span></div></section>
+      <section class="rap-sec rap-wide"><h3 class="rap-h">Tid per bruker, per avdeling</h3>${tidBars}</section>
     </div>
-    <h3 class="rap-h rap-detail">Detaljer</h3>
-    <h4 class="rap-h4">Per avdeling</h4>
+    <h3 class="rap-h rap-detail">Detaljer per avdeling</h3>
     <div class="tbl-wrap"><table class="rap-tbl"><thead><tr><th>Avdeling</th><th class="r">Brukere</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Delvis</th><th class="r">Gjenstår</th><th class="r">Behandlet</th><th class="r">Ansatte</th><th class="r">Tid snitt</th><th class="r">Median</th><th class="r">Samlet</th></tr></thead>
       <tbody>${r.avdelinger.map(a=>avdRow(a)).join('')}${avdRow(T, true)}</tbody></table></div>
-    <h4 class="rap-h4">Per medarbeider</h4>
-    ${r.medarbeidere.length?`<div class="tbl-wrap"><table class="rap-tbl"><thead><tr><th>Medarbeider</th><th class="r">Behandlet</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Delvis</th><th class="r">Tid snitt</th><th class="r">Median</th><th>Første</th><th>Siste</th></tr></thead>
-      <tbody>${r.medarbeidere.map(m=>`<tr><td>${esc(m.navn)}</td><td class="r num"><b>${fmt(m.behandlet)}</b></td><td class="r num">${fmt(m.ferdig)}</td><td class="r num">${fmt(m.avvik)}</td><td class="r num">${fmt(m.delvis)}</td><td class="r num">${d(m.tid.snitt)}</td><td class="r num">${d(m.tid.median)}</td><td class="rsub">${dt(m.forste)}</td><td class="rsub">${dt(m.siste)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Ingen har behandlet brukere ennå.</div>'}
   </div>`;
 }
 async function loadLog(){
@@ -1593,6 +1583,7 @@ function usersCard(){
   const roleOpts = sel => Object.entries(ROLE_LABEL).map(([k,v])=>`<option value="${k}" ${k===sel?'selected':''}>${v}</option>`).join('');
   const nOn = list ? list.filter(u=>u.online).length : 0;
   const nAct = list ? list.filter(u=>u.active).length : 0;
+  const nUbrukt = list ? list.filter(u=>u.ubrukt && u.id!==S.me.id).length : 0;
   const row = u => {
     const c = u.conns && u.conns[0];
     const me = u.id===S.me.id;
@@ -1610,6 +1601,7 @@ function usersCard(){
       <td class="r c-act"><div class="ibtns" style="justify-content:flex-end">
         <button class="ibtn" data-act="uLink" data-uid="${u.id}" ${u.active?'':'disabled'} data-tip="Innloggingslenke / QR-kode" aria-label="Innloggingslenke for ${esc(u.name)}">${ICN.qr}</button>
         <button class="ibtn" data-act="uPw" data-uid="${u.id}" data-tip="Sett nytt passord" aria-label="Nytt passord for ${esc(u.name)}">${ICN.key}</button>
+        ${!me&&u.ubrukt?`<button class="ibtn danger" data-act="uDel" data-uid="${u.id}" data-tip="Slett kontoen (ingen registrert arbeid)" aria-label="Slett ${esc(u.name)}">${IC.trash}</button>`:''}
         ${me?'':`<button class="ibtn ${u.active?'danger':''}" data-act="uActive" data-uid="${u.id}" data-tip="${u.active?'Deaktiver kontoen':'Aktiver kontoen'}" aria-label="${u.active?'Deaktiver':'Aktiver'} ${esc(u.name)}">${u.active?ICN.block:IC.check}</button>`}
       </div></td></tr>`;
   };
@@ -1631,7 +1623,7 @@ function usersCard(){
     ${S.startpw?startpwCard():''}
     ${!list ? '<div class="skel" style="height:120px"></div>' : `<div class="stbl-wrap"><div class="stbl-bar">
       <div class="stat ${nOn>0?'on':''}"><span class="dot ${nOn>0?'on':''}"></span>${nOn} av ${nAct} ${nAct===1?'konto':'kontoer'} online</div>
-      <div class="ibtns" style="align-items:center">${S.newUserOpen||S.bulkOpen?'':`<button class="btn sm ghost" data-act="uFresh">${ICN.key} Nye startpassord</button><button class="btn sm ghost" data-act="uBulk">${IC.upload} Importer mange</button><button class="btn sm primary" data-act="uNew">${IC.plus} Ny konto</button>`}</div>
+      <div class="ibtns" style="align-items:center">${S.newUserOpen||S.bulkOpen?'':`${nUbrukt?`<button class="btn sm ghost" data-act="uDelUnused">${IC.trash} Slett ubrukte (${fmt(nUbrukt)})</button>`:''}<button class="btn sm ghost" data-act="uFresh">${ICN.key} Nye startpassord</button><button class="btn sm ghost" data-act="uBulk">${IC.upload} Importer mange</button><button class="btn sm primary" data-act="uNew">${IC.plus} Ny konto</button>`}</div>
     </div><table class="stbl"><thead><tr><th>Navn</th><th>Rolle</th><th>Status</th><th>IP-adresse</th><th>Enhet</th><th class="r">Behandlet</th><th>Sist innlogget</th><th class="r">Handlinger</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`}
   </div>`;
 }
@@ -1760,6 +1752,16 @@ async function submitBulk(form){
   S.bulk = {text: errors.length ? errors.map(e=>e.name).filter(Boolean).join('\n') : '', busy:false, errors};
   if (!errors.length) S.bulkOpen = false;
   if (created.length){ S.startpw = {list:created}; toast(`${created.length} ${created.length===1?'konto':'kontoer'} opprettet.`); }
+  await loadUsers(); render();
+}
+async function deleteUsers(list){
+  let n = 0; const hoppet = [];
+  for (let i=0;i<list.length;i+=200){
+    try{ const r = await api('POST','/api/users/slett',{ids:list.slice(i,i+200).map(u=>u.id)}); n += r.slettet.length; hoppet.push(...r.hoppet); }
+    catch(e){ toast(e.message||'Kunne ikke slette.'); break; }
+  }
+  if (n) toast(`${n} ${n===1?'konto':'kontoer'} slettet.`);
+  if (hoppet.length) toast(`${hoppet.length} ble ikke slettet: ${hoppet[0].grunn}`);
   await loadUsers(); render();
 }
 function adminView(){
@@ -2053,6 +2055,17 @@ const ACT = {
   bulkMalCsv: ()=>downloadBulkMalCsv(),
   uBulk: ()=>{ S.bulkOpen=true; S.newUserOpen=false; S.bulk=null; render(); setTimeout(()=>$('#buText')?.focus(),50); },
   uBulkClose: ()=>{ S.bulkOpen=false; S.bulk=null; render(); },
+  uDel: async t=>{
+    const u = (S.adminUsers||[]).find(x=>x.id===+t.dataset.uid); if (!u) return;
+    if (!(await modal({title:`Slette ${u.name}?`, text:`Kontoen «${u.username}» har ikke registrert noe arbeid og slettes helt. Dette kan ikke angres.`, ok:'Slett kontoen', danger:true}))) return;
+    await deleteUsers([u]);
+  },
+  uDelUnused: async ()=>{
+    const list = (S.adminUsers||[]).filter(u=>u.ubrukt && u.id!==S.me.id);
+    if (!list.length){ toast('Ingen ubrukte kontoer.'); return; }
+    if (!(await modal({title:`Slette ${list.length} ${list.length===1?'ubrukt konto':'ubrukte kontoer'}?`, text:`Kontoer som aldri har reservert eller behandlet en bruker:\n${list.slice(0,20).map(u=>u.name).join(', ')}${list.length>20?' …':''}\n\nKontoene slettes helt. Dette kan ikke angres.`, ok:'Slett kontoene', danger:true}))) return;
+    await deleteUsers(list);
+  },
   uFresh: async ()=>{
     const never = (S.adminUsers||[]).filter(u=>u.active && u.id!==S.me.id && !u.last_login);
     if (!never.length){ toast('Alle aktive kontoer har logget inn. Bruk nøkkelknappen for å gi én person nytt passord.'); return; }

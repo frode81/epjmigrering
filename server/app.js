@@ -774,7 +774,13 @@ export async function createApp(db, opts = {}) {
         ferdig: list.filter((r) => r.status === 'ferdig').length, avvik: list.filter((r) => r.status === 'avvik').length, delvis: list.filter((r) => r.status === 'delvis').length,
         tid: tidOf(list), forste: sistMap[id]?.fra ?? null, siste: sistMap[id]?.at ?? null };
     }).sort((a, b) => b.behandlet - a.behandlet || a.navn.localeCompare(b.navn, 'nb'));
-    return { generert: now, tittel: cfg.tittel, tz, total: summary(rows, deltAlle.length), avdelinger, medarbeidere };
+    const perDag = new Map();
+    for (const r of rows) if (r.done_at > 0 && (r.status === 'ferdig' || r.status === 'avvik')) {
+      const k = dag(r.done_at), d = perDag.get(k) || { dag: k, ferdig: 0, avvik: 0 };
+      d[r.status]++; perDag.set(k, d);
+    }
+    const dager = [...perDag.values()].sort((a, b) => a.dag.localeCompare(b.dag));
+    return { generert: now, tittel: cfg.tittel, tz, total: summary(rows, deltAlle.length), avdelinger, medarbeidere, dager };
   }
   app.get('/api/rapport', auth, admin, async (c) => c.json(await rapport()));
   app.get('/api/rapport.csv', auth, admin, notCrossSite, async (c) => {

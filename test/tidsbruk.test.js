@@ -111,6 +111,10 @@ test('rapport: status, tidsbruk og deltakere per avdeling og totalt, bare for ko
   assert.equal(r.data.avdelinger.reduce((a, x) => a + x.brukere, 0), 5);
   const kari = r.data.medarbeidere.find((m) => m.navn === 'Kari Test');
   assert.ok(kari && kari.behandlet >= 1);
+  const D = r.data.dager;
+  assert.ok(D.length >= 1 && D.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.dag)));
+  assert.equal(D.reduce((a, d) => a + d.ferdig, 0), T.ferdig);
+  assert.equal(D.reduce((a, d) => a + d.avvik, 0), T.avvik);
   for (const who of ['kari', 'les']) assert.equal((await raw('GET', '/api/rapport', ck[who])).status, 403);
   const csv = await raw('GET', '/api/rapport.csv', ck.admin);
   assert.equal(csv.status, 200);

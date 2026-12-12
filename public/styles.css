@@ -664,28 +664,18 @@ tr.fill td{border:0;visibility:hidden}
 .warnbox .btn{flex:none;margin:-4px 0}
 .warnbox .grow{flex:1}
 
-/* Instruksjonspanel: ark fra bunnen på mobil, sidepanel ved siden av kortet på store skjermer */
-.ckpanel-bg{position:fixed;inset:0;z-index:48;background:rgba(14,19,25,.45);animation:bgIn .2s ease}
-.ckpanel{position:fixed;left:0;right:0;bottom:0;z-index:49;max-height:78vh;display:flex;flex-direction:column;background:var(--surface);border-radius:var(--r-lg) var(--r-lg) 0 0;box-shadow:var(--shadow-pop);padding:14px 0 calc(14px + env(safe-area-inset-bottom));animation:shIn .26s cubic-bezier(.2,.8,.2,1)}
-.ckpanel-h{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:0 18px 10px;border-bottom:1px solid var(--line)}
-.ckpanel-h h3{margin:2px 0 0;font-size:17px;line-height:1.3}
+/* Instruksjon i dialog under migrering */
+.ckdlg{max-width:760px}
 .ckpanel-k{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}
-.ckpanel-b{overflow-y:auto;overscroll-behavior:contain;padding:14px 18px 4px;font-size:15px;line-height:1.55}
-.ckinfo-txt{white-space:pre-line}
+.ckpanel-b{padding:4px 18px 12px;font-size:15px;line-height:1.55}
 .ckinfo-txt+.ckimgs{margin-top:14px}
 .ckimgs{display:flex;flex-direction:column;gap:10px}
-@media (min-width:1200px){
-  .ckpanel-bg{display:none}
-  .ckpanel{left:auto;right:24px;top:96px;bottom:auto;width:380px;max-height:calc(100vh - 120px);border-radius:var(--r-lg);border:1px solid var(--line);animation:none;padding-bottom:14px}
-  .mig.cur.withinfo{margin-left:max(24px,calc((100% - 1040px - 404px)/2));margin-right:404px}
-}
 /* Admin: instruksjon per punkt i dialog */
-.ci-ins{flex:none;white-space:nowrap}
-.ci-ins svg{width:18px;height:18px}
-.ci-ins.has{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+.ci-ins svg{width:20px;height:20px}
+.ci-ins.has{color:var(--accent);background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 .ckedit{max-width:640px}
 .ckedit-b{padding:4px 18px 8px}
 .ckedit-b textarea{min-height:150px;resize:vertical}
 .ckedit-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px 0;border-top:1px solid var(--line)}
 .ci-img img{height:84px;max-width:160px}
-@media (max-width:700px){.ci{flex-wrap:wrap}.ci .input{flex:1 1 100%}.ci-ins{flex:1}}
+@media (max-width:700px){.ci{flex-wrap:wrap}.ci .input{flex:1 1 100%}}

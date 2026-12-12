@@ -680,7 +680,7 @@ tr.fill td{border:0;visibility:hidden}
 .ci-img img{height:84px;max-width:160px}
 @media (max-width:700px){.ci{flex-wrap:wrap}.ci .input{flex:1 1 100%}}
 /* Admin → Om appen */
-.om{display:grid;gap:16px;max-width:1100px}
+.om{display:grid;gap:16px}
 .om-hero h2{margin:0 0 4px}
 .om-hero .sub{margin:0}
 .om-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
@@ -693,12 +693,12 @@ a.om-chip:hover{background:var(--accent-soft)}
 .om-warn-h b{display:block;font-size:15px}
 .om-ic{display:inline-flex;flex:none}
 .om-ic svg{width:20px;height:20px}
-.om-krav{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px 18px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.om-krav{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px 18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))}
 .om-krav li{display:flex;gap:6px;align-items:baseline}
 .om-ck{position:relative;top:2px}
 .om-ck{display:inline-flex;flex:none}
 .om-ck svg{width:15px;height:15px}
-.om-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
+.om-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));align-items:stretch}
 .om-sec h3{display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:15px}
 .om-sec .om-ic{color:var(--accent)}
 .om-facts{margin:0;display:grid;gap:7px;font-size:14px}

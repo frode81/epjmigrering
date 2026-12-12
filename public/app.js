@@ -1599,8 +1599,10 @@ function bulkForm(roleOpts){
   const b = S.bulk || {};
   return `<form data-form="bulkUsers" class="newuser">
     <h3 style="margin:0 0 8px;font-size:16px">Importer mange medarbeidere</h3>
-    <p class="note-sm" style="margin:0 0 10px">Én person per linje: <b>navn</b>, og eventuelt <b>brukernavn</b> og <b>rolle</b> (medarbeider, leser eller koordinator) skilt med tabulator, semikolon eller komma. Du kan lime inn rett fra Excel. Uten brukernavn lages det av navnet (kari.nordmann). Alle får et startpassord som må byttes ved første innlogging.</p>
-    <div class="field"><label for="buText">Liste</label><textarea class="input" id="buText" name="text" rows="7" data-keep required placeholder="Kari Nordmann&#10;Ola Hansen;ola.h;leser&#10;Per Olsen">${esc(b.text||'')}</textarea></div>
+    <p class="note-sm" style="margin:0 0 10px">Fyll ut Excel-malen og last den opp, eller lim inn lista. Én person per linje: <b>navn</b>, og eventuelt <b>brukernavn</b> og <b>rolle</b> (medarbeider, leser eller koordinator). Uten brukernavn lages det av navnet (kari.nordmann). Alle får et startpassord som må byttes ved første innlogging.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px"><button class="btn sm ghost" type="button" data-act="bulkMal">${IC.download} Excel-mal (.xlsx)</button><button class="btn sm ghost" type="button" data-act="bulkMalCsv">${IC.download} CSV-mal</button><label class="btn sm ghost" style="cursor:pointer">${IC.upload} Last opp utfylt mal<input type="file" data-chg="bulkFile" accept=".xlsx,.xls,.csv,.txt" class="hidden"></label></div>
+    ${b.file?`<p class="note-sm" style="margin:0 0 8px">Hentet ${fmt(b.fileCount||0)} ${b.fileCount===1?'person':'personer'} fra <b>${esc(b.file)}</b>. Se over lista før du oppretter kontoene.</p>`:''}
+    <div class="field"><label for="buText">Liste</label><textarea class="input" id="buText" name="text" rows="7" data-keep data-in="bulkText" required placeholder="Kari Nordmann&#10;Ola Hansen;ola.h;leser&#10;Per Olsen">${esc(b.text||'')}</textarea></div>
     <div class="field"><label for="buRole">Rolle når den ikke er oppgitt</label><select class="input" id="buRole" name="role" data-keep>${roleOpts('medarbeider')}</select></div>
     ${b.busy?`<p class="sub"><span class="spin"></span> Oppretter ${fmt(b.done||0)} av ${fmt(b.total||0)} …</p>`:''}
     ${b.errors?.length?`<div class="err" style="margin:0 0 12px">${fmt(b.errors.length)} ble ikke opprettet:<br>${b.errors.slice(0,20).map(e=>`${esc(e.name||e.username||'(tom)')}: ${esc(e.error)}`).join('<br>')}${b.errors.length>20?'<br>…':''}</div>`:''}
@@ -1629,6 +1631,72 @@ function parseBulk(text, defRole){
     const parts = l.split(l.includes('\t') ? '\t' : l.includes(';') ? ';' : ',').map(x=>x.trim());
     if (i===0 && /^(fullt\s+)?navn$/i.test(parts[0])) continue;
     out.push({name:parts[0], username:parts[1]||'', role:parts[2]||defRole});
+  }
+  return out;
+}
+const BULK_MAL = [['Navn','Brukernavn','Rolle'],
+  ['Kari Nordmann','','medarbeider'], ['Ola Hansen','ola.h','leser'], ['Per Olsen','','koordinator']];
+/** Mal for «Importer mange»: arket «Kontoer» leses, arket «Veiledning» forklarer kolonnene. */
+function downloadBulkMal(){
+  if (typeof XLSX==='undefined'){ toast('Excel-leseren lastet ikke. Last siden på nytt.'); return; }
+  const ws = XLSX.utils.aoa_to_sheet(BULK_MAL.map((r,i)=>i===0?r:r.map(v=>({t:'s', v, z:'@'}))));
+  ws['!cols'] = [{wch:28},{wch:20},{wch:16}];
+  const help = XLSX.utils.aoa_to_sheet([
+    ['Slik fyller du ut arket «Kontoer»'],
+    ['• Én person per rad. Første rad er overskrift og skal stå.'],
+    ['• Navn (påkrevd): fullt navn, slik det skal vises i appen.'],
+    ['• Brukernavn (valgfritt): små bokstaver, tall, punktum, bindestrek. Tomt felt gir fornavn.etternavn (æ→ae, ø→o, å→aa).'],
+    ['• Rolle (valgfritt): medarbeider, leser eller koordinator. Tomt felt gir rollen du velger i appen.'],
+    ['• Radene med Kari, Ola og Per er eksempler. Slett dem før du laster opp.'],
+    ['• Alle får et startpassord som vises én gang i appen og må byttes ved første innlogging.'],
+  ]);
+  help['!cols'] = [{wch:110}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Kontoer');
+  XLSX.utils.book_append_sheet(wb, help, 'Veiledning');
+  XLSX.writeFile(wb, 'kontoer-mal.xlsx');
+}
+function downloadBulkMalCsv(){
+  const csv = '\uFEFF' + BULK_MAL.map(r=>r.join(';')).join('\r\n') + '\r\n';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+  a.download = 'kontoer-mal.csv'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+}
+/** Les utfylt mal (xlsx/csv) inn i tekstfeltet, så koordinatoren ser lista før kontoene opprettes. */
+async function handleBulkFile(f){
+  if (!f) return;
+  if (typeof XLSX==='undefined'){ toast('Excel-leseren lastet ikke. Last siden på nytt.'); return; }
+  try{
+    const buf = await f.arrayBuffer();
+    let wb;
+    if (/\.(csv|txt)$/i.test(f.name)){
+      let text; try { text = new TextDecoder('utf-8', {fatal:true}).decode(buf); } catch { text = new TextDecoder('windows-1252').decode(buf); }
+      wb = XLSX.read(text.replace(/^\uFEFF/, ''), {type:'string', raw:true});
+    } else wb = XLSX.read(buf, {type:'array'});
+    const name = wb.SheetNames.find(n=>/konto/i.test(n)) || wb.SheetNames[0];
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], {header:1, raw:false, defval:''});
+    const list = bulkFromRows(aoa);
+    if (!list.length){ toast('Fant ingen navn i fila.'); return; }
+    if (list.length > 2000){ toast('Fila har mer enn 2000 rader. Del den opp.'); return; }
+    S.bulk = {...(S.bulk||{}), text: list.map(r=>r.join('\t')).join('\n'), file:f.name, fileCount:list.length, errors:null};
+    render();
+    const ta = $('#buText'); if (ta) ta.value = S.bulk.text; // render() lar et fokusert felt være i fred
+  }catch(e){ console.warn(e); toast('Kunne ikke lese fila. Er det en gyldig Excel/CSV?'); }
+}
+/** Rader fra arket → [navn, brukernavn, rolle]. Finner kolonnene på overskriften, ellers A, B, C. */
+function bulkFromRows(aoa){
+  const clean = v=>String(v??'').replace(/[\t\r\n]+/g,' ').trim();
+  let hi = aoa.findIndex(r=>r.some(c=>clean(c)!==''));
+  if (hi<0) return [];
+  const H = aoa[hi].map(h=>clean(h).toLowerCase());
+  let cn = H.findIndex(h=>/navn/.test(h) && !/bruker/.test(h)), cu = H.findIndex(h=>/brukernavn|användar|username/.test(h)), cr = H.findIndex(h=>/rolle|role/.test(h));
+  const header = cn>=0 || cu>=0 || cr>=0;
+  if (!header){ cn=0; cu=1; cr=2; } else if (cn<0) cn = [0,1,2].find(i=>i!==cu && i!==cr);
+  const out = [];
+  for (const r of aoa.slice(header?hi+1:hi)){
+    const n = clean(r[cn]); if (!n) continue;
+    const row = [n, cu>=0?clean(r[cu]):'', cr>=0?clean(r[cr]):''];
+    while (row.length>1 && !row[row.length-1]) row.pop();
+    out.push(row);
   }
   return out;
 }
@@ -1940,6 +2008,8 @@ const ACT = {
   },
   admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); render(); },
   donePage: t=>{ S.doneSide += +t.dataset.d; render(); },
+  bulkMal: ()=>downloadBulkMal(),
+  bulkMalCsv: ()=>downloadBulkMalCsv(),
   uBulk: ()=>{ S.bulkOpen=true; S.newUserOpen=false; S.bulk=null; render(); setTimeout(()=>$('#buText')?.focus(),50); },
   uBulkClose: ()=>{ S.bulkOpen=false; S.bulk=null; render(); },
   uFresh: async ()=>{
@@ -2018,6 +2088,7 @@ const ACT = {
   }
 };
 const INP = {
+  bulkText: t=>{ S.bulk = {...(S.bulk||{}), text:t.value}; },
   note: t=>noteInput(t.value),
   search: t=>{ S.search=t.value; render(); },
   avdq: t=>{ S.avdQ=t.value; render(); },
@@ -2026,6 +2097,7 @@ const INP = {
 };
 const CHG = {
   file: t=>handleFile(t.files[0]),
+  bulkFile: t=>{ handleBulkFile(t.files[0]); t.value=''; },
   impSheet: t=>{ S.imp.sheet=t.value; loadSheet(); render(); },
   impId: t=>{ S.imp.ci=+t.value; buildPreview(); render(); },
   impAvd: t=>{ S.imp.ca=+t.value; buildPreview(); render(); },

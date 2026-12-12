@@ -1928,8 +1928,9 @@ function omCard(){
     </div>
     <div class="om-grid">
       ${sec(IC.dash,'Oppbygging',[['Server','Node.js 22 og Hono'],['Drift','Docker på kommunens interne server'],['Nettside','Egen kode, ingen eksterne skript'],['Live','Oppdateres hos alle samtidig']])}
-      ${sec(ICN.key,'Lagring',[['Database','SQLite, én fil på serveren'],['Innhold','EPJ-ID, avdeling, status, notater, logg'],['Aldri','Navn, fødselsnummer, diagnoser'],['Kopi','Admin → Eksport']])}
+      ${sec(ICN.key,'Lagring',[['Database','SQLite, én fil på serveren'],['Innhold','EPJ-ID, avdeling, status, notater, logg'],['Aldri','Navn, fødselsnummer, diagnoser']])}
       ${sec(ICN.shield,'Sikkerhet',[['Passord','scrypt-hash, begrensning av forsøk'],['Notater','Kryptert med AES-256-GCM'],['Tilgang','Roller sjekkes på serveren'],['Sporing','Alle endringer logges']])}
+      ${sec(IC.download,'Sikkerhetskopi',[['Hvordan','Admin → Eksport, eller <code>sqlite3 db.sqlite ".backup kopi.sqlite"</code>'],['Viktig','Ikke kopier .sqlite-fila mens appen kjører. Bruk metodene over, ellers kan kopien bli ødelagt.'],['Hvor ofte','Minst daglig, lagret kryptert og atskilt fra serveren'],['Nøkkel','Notatene i kopien kan bare leses med samme <code>DATA_KEY</code>'],['Test','Gjenopprett jevnlig i testmiljøet']])}
     </div>
     <p class="om-foot"><b>Demoen</b> kjører på Cloudflare og er bare for visning og testing. Ikke legg inn ekte data der. · Det nye EPJ-systemet er alltid fasit. · Tredjepartskode: hono og qrcode-generator (MIT), jsQR og SheetJS (Apache-2.0).</p>
   </div>`;

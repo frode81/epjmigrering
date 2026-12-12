@@ -698,11 +698,11 @@ a.om-chip:hover{background:var(--accent-soft)}
 .om-ck{position:relative;top:2px}
 .om-ck{display:inline-flex;flex:none}
 .om-ck svg{width:15px;height:15px}
-.om-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));align-items:stretch}
+.om-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:stretch}
 .om-sec h3{display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:15px}
 .om-sec .om-ic{color:var(--accent)}
 .om-facts{margin:0;display:grid;gap:7px;font-size:14px}
-.om-facts div{display:grid;grid-template-columns:72px 1fr;gap:8px}
+.om-facts div{display:grid;grid-template-columns:80px 1fr;gap:8px}
 .om-facts dt{color:var(--ink-3)}
 .om-facts dd{margin:0}
 .om-foot{margin:0;font-size:13px;color:var(--ink-3);line-height:1.6}

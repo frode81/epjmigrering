@@ -37,5 +37,16 @@
     "COOKIE_SECURE": "1", // «0» bare for lokal utvikling over http
     "ALLOW_IPS": ""       // f.eks. "192.0.2.0/24, 203.0.113.5" – tom = åpen for alle
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  // Forhåndsvisninger (preview) av grener og PR-er, bygget av Workers Builds. Bindinger arves ikke hit, og det er med vilje:
+  // uten DB og HUB når en forhåndsvisning aldri produksjonsdatabasen (helsedata). Den bygges og sjekkes, men svarer 503
+  // («ikke riktig satt opp») hvis noen åpner den. Trengs en fungerende forhåndsvisning, gi den en egen, tom D1-database her.
+  "previews": {
+    "vars": {
+      "TZ": "Europe/Oslo",
+      "COOKIE_SECURE": "1",
+      "ALLOW_IPS": ""
+    }
+  }
 }

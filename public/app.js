@@ -159,6 +159,9 @@ function name(id){
 
 /* ================= data sync ================= */
 function applyRows(list){
+  // Live-meldinger kan komme i en annen rekkefølge enn endringene ble gjort (særlig på Cloudflare). En rad med lavere
+  // versjon (v) enn den vi har, er utdatert og ignoreres, så skjermen ikke viser en eldre tilstand enn databasen.
+  list = list.filter(r=>{ if (r.deleted) return true; const p=S.data.get(r.id); return !(p && p.v!=null && r.v!=null && r.v < p.v); });
   // oversikten (egen visning eller infoskjerm) feirer brukere som nettopp ble ferdige hos noen andre
   let fresh = null, b0 = null, avd0 = null;
   if ((S.screen || S.view==='dashboard') && S.configLoaded && !document.hidden){
@@ -959,7 +962,7 @@ function curView(d, t){
     ${warn}
     <ul class="checks">${items.map((i,n)=>{ const b = checkBlock(d,e,items,n); return `<li><button class="check ${e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}><span class="box">${b?IC2.lock:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button></li>`; }).join('')}</ul>
     <div class="note">${showNote
-      ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
+      ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" maxlength="5000" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
       : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
   </article>`;
 }

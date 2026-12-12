@@ -697,3 +697,7 @@ tr.fill td{border:0;visibility:hidden}
 .om-list{margin:0;padding-left:18px;line-height:1.55;font-size:14px}
 .om-list li+li{margin-top:4px}
 .om code{font-size:.92em}
+.om-demo h3{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:16px}
+.om-demo .om-ic{color:var(--accent)}
+.om-demo p{margin:0;font-size:14px;line-height:1.55}
+.om-meta a{color:var(--accent)}

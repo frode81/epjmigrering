@@ -1917,7 +1917,8 @@ function omCard(){
       <p class="sub" style="margin:0">Et verktøy for å fordele, følge opp og kvittere ut den manuelle migreringen av brukere fra gammelt til nytt EPJ-system, avdeling for avdeling.</p>
       <dl class="om-meta">
         <div><dt>Utviklet av</dt><dd>Frode Røste</dd></div>
-        <div><dt>Kildekode</dt><dd>Node.js 22 og Hono, uten byggesteg i nettleseren</dd></div>
+        <div><dt>Kildekode</dt><dd><a href="https://github.com/frode81/epjmigrering" target="_blank" rel="noopener noreferrer">github.com/frode81/epjmigrering</a></dd></div>
+        <div><dt>Teknologi</dt><dd>Node.js 22 og Hono, uten byggesteg i nettleseren</dd></div>
         <div><dt>Lisens for tredjepartskode</dt><dd>hono (MIT), qrcode-generator (MIT), jsQR (Apache-2.0), SheetJS (Apache-2.0)</dd></div>
       </dl>
     </div>
@@ -1937,6 +1938,10 @@ function omCard(){
           'Sletting av data når migreringen er ferdig.',
         ])}
       </div>
+    </div>
+    <div class="card pad om-demo">
+      <h3><span class="om-ic" aria-hidden="true">${ICN.info}</span>Om demoen</h3>
+      <p>Demoversjonen av appen kjører på Cloudflare Workers, med databasen i Cloudflare D1. Den er laget for å vise og teste funksjonene, og er ikke en godkjent driftsløsning for kommunen. <b>Ikke legg inn ekte EPJ-ID-er eller andre opplysninger om brukere i demoen.</b> Til ekte bruk skal appen kjøres internt, for eksempel i Docker på kommunens egen server, etter at IKT har sikret den.</p>
     </div>
     <div class="om-grid">
       ${sec(IC.dash,'Oppbygging',li([

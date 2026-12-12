@@ -1,5 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
+import { isIP } from 'node:net';
 
 const scryptAsync = promisify(scrypt);
 const KEYLEN = 64;
@@ -56,36 +57,67 @@ export function parseCookies(header) {
 }
 
 /**
- * Innloggingsbegrensning: maks 10 feil per IP/brukernavn per 15 min. Telleren ligger i databasen (tabellen rate_limits),
- * slik at den virker på tvers av prosesser, containere og Cloudflare-isolater. Nøkkelen er en SHA-256 av «ip|bruker»,
- * så hverken IP-adresser eller brukernavn lagres i klartekst.
+ * Hvilken «avsender» en IP-adresse regnes som i begrensningen per IP. IPv4 telles per adresse. IPv6 telles per /64,
+ * siden én tilkobling ofte disponerer et helt /64-nett og ellers kunne bytte adresse for hvert forsøk.
+ */
+export function ipScope(ip) {
+  const s = String(ip || '');
+  if (isIP(s) !== 6) return s;
+  const groups = (part) => (part ? part.split(':').flatMap((g) => (g.includes('.') ? ['0', '0'] : [g])) : []);
+  const [head, tail] = s.includes('::') ? s.split('::') : [s, null];
+  const h = groups(head), t = tail == null ? [] : groups(tail);
+  const full = tail == null ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  return full.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':') + '::/64';
+}
+
+/**
+ * Innloggingsbegrensning med to tellere, begge i databasen (tabellen rate_limits), slik at de virker på tvers av prosesser,
+ * containere og Cloudflare-isolater. Nøklene er SHA-256, så hverken IP-adresser eller brukernavn lagres i klartekst.
+ *   * per IP og brukernavn: maks `max` feil per `windowMs` (beskytter én konto)
+ *   * per IP (IPv6: per /64): maks `ipMax` feil per `windowMs`, uansett brukernavn. Stopper passordspraying mot mange
+ *     kontoer og at én avsender kan sende ubegrenset mange forsøk (hvert forsøk koster en scrypt-beregning).
+ * Vellykkede forsøk teller ikke: ok() sletter telleren for IP og brukernavn og trekker forsøket fra IP-telleren.
  */
 export class LoginLimiter {
-  constructor(db, max = 10, windowMs = 15 * 60e3, maxRows = 20000) { this.db = db; this.max = max; this.windowMs = windowMs; this.maxRows = maxRows; this.full = false; }
+  constructor(db, max = 10, windowMs = 15 * 60e3, maxRows = 20000, ipMax = 100) {
+    this.db = db; this.max = max; this.windowMs = windowMs; this.maxRows = maxRows; this.ipMax = ipMax; this.full = false;
+  }
   key(ip, user) { return tokenHash(ip + '|' + String(user || '').toLowerCase()); }
-  /** Teller et forsøk atomisk FØR det trege passordsjekket, slik at parallelle forsøk ikke slipper forbi grensen. Returnerer false når grensen er nådd. Kall ok() ved vellykket innlogging. */
-  async take(ip, user) {
-    const now = Date.now();
-    const key = this.key(ip, user);
-    // Tabellen har et tak: når den er full, får bare nøkler som allerede finnes telle videre. Nye nøkler avvises (fail closed),
-    // så en angriper med tilfeldige brukernavn ikke kan vokse tabellen i det uendelige. Flagget oppdateres ved opprydding.
-    const known = !!(await this.db.get('SELECT 1 FROM rate_limits WHERE key = ?', [key]));
-    if (this.full && !known) {
-      // Ryd utløpte rader før vi avviser en ny nøkkel, ellers kan tabellen stå full av utløpte rader og låse ute alle.
-      await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
-      this.full = (await this.db.get('SELECT COUNT(*) n FROM rate_limits')).n >= this.maxRows;
-      if (this.full) return false;
-    }
+  ipKey(ip) { return tokenHash('ip|' + ipScope(ip)); }
+  /** Øker telleren for nøkkelen atomisk (ny periode hvis den gamle er utløpt) og returnerer den nye verdien. */
+  async #bump(key, now) {
     const [r] = await this.db.all(
       `INSERT INTO rate_limits(key, n, until) VALUES (?, 1, ?)
        ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until < ? THEN 1 ELSE n + 1 END, until = CASE WHEN until < ? THEN excluded.until ELSE until END
        RETURNING n`,
       [key, now + this.windowMs, now, now]);
-    if (Math.random() < 0.02) {
-      await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
-      this.full = (await this.db.get('SELECT COUNT(*) n FROM rate_limits')).n >= this.maxRows;
-    }
-    return r.n <= this.max;
+    return r.n;
   }
-  async ok(ip, user) { await this.db.run('DELETE FROM rate_limits WHERE key = ?', [this.key(ip, user)]); }
+  async #cleanup(now) {
+    await this.db.run('DELETE FROM rate_limits WHERE until < ?', [now]);
+    this.full = (await this.db.get('SELECT COUNT(*) n FROM rate_limits')).n >= this.maxRows;
+  }
+  /** Teller et forsøk atomisk FØR det trege passordsjekket, slik at parallelle forsøk ikke slipper forbi grensen. Returnerer false når en grense er nådd. Kall ok() ved vellykket forsøk. */
+  async take(ip, user) {
+    const now = Date.now();
+    // Grensen per IP gjelder alltid. Den gir én rad per avsender, så den kan ikke brukes til å fylle tabellen.
+    if ((await this.#bump(this.ipKey(ip), now)) > this.ipMax) return false;
+    const key = this.key(ip, user);
+    if (this.full && !(await this.db.get('SELECT 1 FROM rate_limits WHERE key = ?', [key]))) {
+      // Tabellen har et tak, så en angriper med tilfeldige brukernavn ikke kan vokse den i det uendelige. Når den er full,
+      // lages ingen nye rader per brukernavn, men forsøket slippes gjennom og begrenses bare av telleren per IP.
+      // Tidligere ble slike forsøk avvist, og da kunne én avsender stenge alle andre ute fra innloggingen.
+      await this.#cleanup(now);
+      if (this.full) return true;
+    }
+    const n = await this.#bump(key, now);
+    if (Math.random() < 0.02) await this.#cleanup(now);
+    return n <= this.max;
+  }
+  async ok(ip, user) {
+    await this.db.batch([
+      ['DELETE FROM rate_limits WHERE key = ?', [this.key(ip, user)]],
+      ['UPDATE rate_limits SET n = n - 1 WHERE key = ? AND n > 0', [this.ipKey(ip)]],
+    ]);
+  }
 }

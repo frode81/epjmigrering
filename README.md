@@ -273,8 +273,9 @@ med `DATA_KEY=…` og `COOKIE_SECURE=0` (lokal utvikling går over http).
    aldri nettleseren. Importen kan gjøres i flere omganger, og ID-er som allerede finnes hoppes
    over. Når den er ferdig, får du en oppsummering med antall importert, hoppet over og per avdeling.
 2. **Admin → Medarbeidere:** opprett en konto per person, eller lag en engangslenke/QR-kode
-   for innlogging uten passord. Med **Importer mange** limer du inn en liste (navn, og eventuelt brukernavn og
-   rolle, én per linje, rett fra Excel). Alle får et startpassord, og du kan skrive ut én lapp per person eller laste
+   for innlogging uten passord. Med **Importer mange** laster du ned Excel-malen (eller CSV-malen), fyller ut
+   navn, og eventuelt brukernavn og rolle, og laster den opp igjen. Du kan også lime inn lista rett fra Excel. Lista vises
+   før kontoene opprettes. Alle får et startpassord, og du kan skrive ut én lapp per person eller laste
    ned lista. Passordene vises bare der og da. Startpassordet må byttes ved første innlogging. **Nye startpassord**
    lager nye passord for alle som ikke har logget inn ennå.
 3. **Admin → Oppsett:** gi migreringen et navn og tilpass sjekklisten.

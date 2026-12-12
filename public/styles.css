@@ -679,3 +679,21 @@ tr.fill td{border:0;visibility:hidden}
 .ckedit-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px 0;border-top:1px solid var(--line)}
 .ci-img img{height:84px;max-width:160px}
 @media (max-width:700px){.ci{flex-wrap:wrap}.ci .input{flex:1 1 100%}}
+/* Admin → Om appen */
+.om{display:grid;gap:16px}
+.om-hero h2{margin:0 0 6px}
+.om-meta{display:grid;gap:10px;margin:16px 0 0;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.om-meta dt{font-size:12px;color:var(--ink-3);text-transform:uppercase;letter-spacing:.04em}
+.om-meta dd{margin:2px 0 0;font-weight:500}
+.om-warn{display:flex;gap:12px;align-items:flex-start;padding:16px 18px;border-radius:var(--r);background:var(--warn-soft);color:var(--warn-ink);font-size:14px;line-height:1.55}
+.om-warn p{margin:6px 0 0}
+.om-warn .om-list{margin-top:6px}
+.om-ic{display:inline-flex;flex:none}
+.om-ic svg{width:20px;height:20px}
+.om-warn>.om-ic{margin-top:1px}
+.om-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start}
+.om-sec h3{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:16px}
+.om-sec .om-ic{color:var(--accent)}
+.om-list{margin:0;padding-left:18px;line-height:1.55;font-size:14px}
+.om-list li+li{margin-top:4px}
+.om code{font-size:.92em}

@@ -726,6 +726,54 @@ export async function createApp(db, opts = {}) {
     });
   });
 
+  /* ---------------- manuell migreringsliste (reserve hvis systemet faller ut) ---------------- */
+  // Alle brukere med status, hvem som har gjort hva, hvert sjekkpunkt (kvittert av hvem, eller åpent) og notat/avvik.
+  // Sortert per avdeling, med det som gjenstår først, så arbeidet kan fortsette på papir eller i Excel.
+  const ST_ORDER = { pagar: 0, delvis: 1, ny: 2, avvik: 3, ferdig: 4 };
+  const ST_LBL = { ferdig: 'Ferdig', delvis: 'Delvis ferdig', avvik: 'Avvik', pagar: 'Pågår', ny: 'Gjenstår' };
+  async function migreringsliste() {
+    const [us, avd, cfg, rows] = await Promise.all([userNames(), avdMap(), config(), db.all('SELECT * FROM brukere ORDER BY rad')]);
+    const names = Object.fromEntries(us.map((u) => [u.id, u.name]));
+    const items = cfg.sjekkliste, now = Date.now();
+    const rader = rows.map((r) => {
+      const o = rowOut(r);
+      const st = o.status !== 'ny' ? o.status : (o.claimBy && o.claimUntil > now ? 'pagar' : 'ny');
+      const hvem = st === 'pagar' ? names[o.claimBy] : st !== 'ny' ? names[o.doneBy] : '';
+      return {
+        epjId: o.epjId, avdeling: avd[o.avd]?.navn ?? '', statusKey: st, status: ST_LBL[st], hvem: hvem || '',
+        tidspunkt: st === 'pagar' ? o.claimAt : o.doneAt || null, tidMin: o.tid == null ? null : Math.round(o.tid / 60000),
+        sjekk: items.map((i) => !!o.sjekk[i.id]),
+        sjekkAv: items.map((i) => (o.sjekk[i.id] && o.sjekkAv[i.id] ? names[o.sjekkAv[i.id]] || '' : '')),
+        mangler: items.map((i, n) => (o.sjekk[i.id] ? null : n + 1)).filter(Boolean),
+        notat: o.notat || '', rad: o.rad,
+      };
+    }).sort((a, b) => a.avdeling.localeCompare(b.avdeling, 'nb') || ST_ORDER[a.statusKey] - ST_ORDER[b.statusKey] || a.rad - b.rad);
+    return { generert: now, tittel: cfg.tittel, tz, sjekkliste: items.map((i, n) => ({ nr: n + 1, tekst: i.tekst, annen: !!i.annen })), rader };
+  }
+  app.get('/api/migreringsliste', auth, admin, notCrossSite, async (c) => {
+    const l = await migreringsliste();
+    await logEvent(c.get('user').id, null, 'migreringsliste lastet ned', { format: 'Excel', antall: l.rader.length });
+    c.header('Cache-Control', 'no-store');
+    return c.json(l);
+  });
+  app.get('/api/migreringsliste.csv', auth, admin, notCrossSite, async (c) => {
+    const l = await migreringsliste();
+    const cell = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const t = (ms) => (ms ? new Date(ms).toLocaleString('nb-NO', { timeZone: tz }) : '');
+    const head = ['epj_id', 'avdeling', 'status', 'behandlet_eller_reservert_av', 'tidspunkt', ...l.sjekkliste.map((i) => `${i.nr}. ${i.tekst}`),
+      'mangler_sjekkpunkt', 'notat_avvik', 'behandlingstid_min', 'manuelt_utfort_av', 'manuelt_dato'];
+    const lines = [head.map(cell).join(';')];
+    for (const r of l.rader) {
+      lines.push([r.epjId, r.avdeling, r.status, r.hvem, t(r.tidspunkt), ...r.sjekk.map((v, i) => (v ? `✓${r.sjekkAv[i] ? ' ' + r.sjekkAv[i] : ''}` : '')),
+        r.mangler.join(', '), r.notat.replace(/\s+/g, ' '), r.tidMin ?? '', '', ''].map(cell).join(';'));
+    }
+    await logEvent(c.get('user').id, null, 'migreringsliste lastet ned', { format: 'CSV', antall: l.rader.length });
+    return c.body('﻿' + lines.join('\r\n'), 200, {
+      'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="migreringsliste-${new Date().toISOString().slice(0, 10)}.csv"`,
+    });
+  });
+
   /* ---------------- rapport (kun koordinator) ---------------- */
   /** Status, tidsbruk og deltakelse per avdeling og totalt. Bygges fra brukere (status og tid) og loggen (hvem som har deltatt). */
   async function rapport() {

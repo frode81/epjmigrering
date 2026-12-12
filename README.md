@@ -273,7 +273,10 @@ med `DATA_KEY=…` og `COOKIE_SECURE=0` (lokal utvikling går over http).
    aldri nettleseren. Importen kan gjøres i flere omganger, og ID-er som allerede finnes hoppes
    over. Når den er ferdig, får du en oppsummering med antall importert, hoppet over og per avdeling.
 2. **Admin → Medarbeidere:** opprett en konto per person, eller lag en engangslenke/QR-kode
-   for innlogging uten passord.
+   for innlogging uten passord. Med **Importer mange** limer du inn en liste (navn, og eventuelt brukernavn og
+   rolle, én per linje, rett fra Excel). Alle får et startpassord, og du kan skrive ut én lapp per person eller laste
+   ned lista. Passordene vises bare der og da. Startpassordet må byttes ved første innlogging. **Nye startpassord**
+   lager nye passord for alle som ikke har logget inn ennå.
 3. **Admin → Oppsett:** gi migreringen et navn og tilpass sjekklisten.
 4. Medarbeiderne åpner `…/#migrer` (mobil) og trykker «Hent neste bruker». Oversikten ligger på `…/#dashboard`.
 5. **Admin → Eksport og sikkerhetskopi:** last ned status som CSV (semikolon, UTF-8, åpnes rett i Excel) eller en komplett sikkerhetskopi.
@@ -292,7 +295,18 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   - EPJ-ID-en lagres i selve loggen, så historikken beholdes selv om brukerlista slettes («Slett alle»). Loggen slettes aldri av appen og tas med i sikkerhetskopien. Hendelser fra før denne funksjonen får EPJ-ID fylt ut automatisk ved oppstart.
   - **Min historikk:** hver bruker ser sine egne handlinger under Konto, med samme søk på EPJ-ID og sidevisning. Andres handlinger vises ikke.
   - Å lese loggen logges ikke. Nedlasting av CSV og sikkerhetskopi logges.
-- **Oversikt:** «Totalt» og «Dag» med timesgraf, avdelinger, medarbeidere og avvik.
+- **Oversikt:** «Totalt» og «Dag» med timesgraf, avdelinger, medarbeidere og avvik. Fyrverkeri bare ved milepæler
+  (en avdeling ferdig, hver 10. prosent og alt ferdig), ikke for hver enkelt bruker.
+- **Pågår nå:** oversikten viser hvem som jobber med hvilken bruker og hvor lenge. Reservasjoner over 2 timer merkes.
+  Koordinatoren kan **legge brukeren tilbake i køen**. Medarbeideren får beskjed, og hendelsen logges.
+- **Tidsbruk:** tiden fra en bruker reserveres til den markeres ferdig eller avvik lagres (øktene legges sammen hvis
+  brukeren behandles flere ganger). Snitt vises totalt og per avdeling i oversikten og i rapporten, og som
+  `behandlingstid_min` i CSV-eksporten.
+- **Notat og avvik:** markeres en bruker med notat som «Ferdig», spør appen om notatet gjelder et avvik. «Ferdig, ikke
+  avvik» logges.
+- **Rapport (koordinator):** **Admin → Rapport** viser status per avdeling og totalt: migrert, avvik, delvis, gjenstår,
+  hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), og en tabell per medarbeider.
+  Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
 
 ## Roller
 

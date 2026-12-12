@@ -41,6 +41,22 @@ export function validateUsername(u) {
 }
 
 export const newToken = () => randomBytes(32).toString('base64url');
+
+/** Startpassord som er lett å lese og skrive av fra en lapp: 12 tegn uten tegn som ligner hverandre (0/o, 1/l/i), f.eks. «k7mq-x2pt-9hcd». */
+export function startPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789'; // 31 tegn
+  let out = '';
+  while (out.length < 12) for (const b of randomBytes(16)) if (b < 248 && out.length < 12) out += abc[b % 31]; // 248 = 8·31: ingen skjevhet
+  return out.match(/.{4}/g).join('-');
+}
+
+/** Brukernavn laget av et fullt navn: «Kari Ånes Nordmann» → «kari.nordmann». Kun a–z, 0–9 og punktum. */
+export function usernameFrom(name) {
+  const words = String(name || '').toLowerCase().replace(/æ/g, 'ae').replace(/ø/g, 'o').replace(/å/g, 'aa')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return '';
+  return (words.length > 1 ? words[0] + '.' + words[words.length - 1] : words[0]).slice(0, 55);
+}
 export const tokenHash = (t) => createHash('sha256').update(String(t)).digest('hex');
 
 export function parseCookies(header) {

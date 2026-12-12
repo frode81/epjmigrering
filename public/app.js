@@ -27,6 +27,17 @@ const IC = {
 const $ = (s, el=document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => new Intl.NumberFormat('nb-NO').format(n);
+/** Varighet i ms som «12 min» eller «2 t 05 min». */
+const fmtDur = ms => { const m = Math.max(0, Math.round(ms/60000)); return m < 60 ? `${m} min` : `${Math.floor(m/60)} t ${String(m%60).padStart(2,'0')} min`; };
+/** En reservasjon som har vart lenger enn dette, merkes i oversikten så koordinatoren kan følge opp. */
+const LONG_CLAIM_MS = 2*3600e3;
+/** Snitt og median av behandlingstid for rader med kjent tid (ferdig og avvik). */
+function tidStats(list){
+  const v = list.filter(r=>(r.status==='ferdig'||r.status==='avvik') && r.tid!=null).map(r=>r.tid).sort((a,b)=>a-b);
+  if (!v.length) return null;
+  const mid = v.length>>1;
+  return {n:v.length, avg:v.reduce((a,b)=>a+b,0)/v.length, median: v.length%2 ? v[mid] : (v[mid-1]+v[mid])/2};
+}
 const pct = (a,b) => b ? Math.round(a/b*1000)/10 : 0;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ls = {
@@ -208,6 +219,7 @@ function connect(){
     S.lastSnap = Date.now(); S.stale = false; setLive('on','Live');
     if (m.t==='hello'){ S.skew = m.serverNow - Date.now(); }
     else if (m.t==='rows') applyRows(m.rows);
+    else if (m.t==='freed') freedByAdmin(m);
     else if (m.t==='config'){ S.config = S._ckDraft ? {...m.config, sjekkliste:S._ckDraft} : m.config; schedule(); }
     else if (m.t==='users'){ setUsers(m.users); if (S.canEdit && S.view==='admin') loadUsers(); schedule(); }
     else if (m.t==='reload'){ clearTimeout(reloadT); reloadT = setTimeout(()=>loadState().catch(()=>{}), 150); }
@@ -243,6 +255,13 @@ function sessionEnded(msg){
   render();
 }
 
+/** Koordinatoren la en av mine brukere tilbake i køen: slutt å lagre på den, så den ikke reserveres igjen av seg selv. */
+function freedByAdmin(m){
+  if (!S.me || m.uid!==S.me.id) return;
+  const q = Q[m.id]; if (q){ clearTimeout(q.t); q.pending = null; }
+  if (S.cur===m.id){ closeCur(); render(); }
+  toast('Koordinatoren la en av brukerne dine tilbake i køen.', null, null, 6000);
+}
 /* ================= db writes (samler raske endringer) ================= */
 const Q = {};
 function deepMerge(a,b){ const o={...a}; for (const [k,v] of Object.entries(b)){ o[k] = (v && typeof v==='object' && !Array.isArray(v) && a[k] && typeof a[k]==='object') ? deepMerge(a[k],v) : v; } return o; }
@@ -345,7 +364,16 @@ async function finish(status){
     toast(`${done} av ${items.length} punkter er kvittert. Kvitter ut alle, eller bruk «Delvis ferdig».`); return;
   }
   const id = S.cur;
-  const res = await op(id, 'finish', {status, sjekk:{...S.edit.sjekk}, notat:S.edit.notat});
+  // Et notat kan beskrive et avvik. Spør før brukeren markeres ferdig, så avvik ikke forsvinner fra avvikslisten.
+  let ikkeAvvik = false;
+  if (status==='ferdig' && S.edit.notat.trim()){
+    const svar = await modal({title:'Er dette et avvik?', text:`Brukeren har et notat:\n«${S.edit.notat.trim().slice(0,300)}»\n\nGjelder notatet noe som må følges opp, registrer det som avvik. Da kommer brukeren på avvikslisten.`,
+      ok:'Registrer avvik', cancel:'Ferdig, ikke avvik', dismiss:null});
+    if (svar===null || S.cur!==id) return;     // lukket uten valg: ingenting skjer
+    if (svar) return finish('avvik');
+    ikkeAvvik = true;
+  }
+  const res = await op(id, 'finish', {status, sjekk:{...S.edit.sjekk}, notat:S.edit.notat, ...(ikkeAvvik?{ikkeAvvik:true}:{})});
   if (!res){ resyncEdit(id); return; } // avvist (f.eks. to-person-regelen): vis det serveren faktisk har lagret
   S.lastDone = id;
   const cel = buildCelebration(status, d, id);
@@ -401,7 +429,7 @@ async function copyId(txt){
   const el=$('#idVal'); if(el){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}
   toast('Marker og kopier ID-en manuelt');
 }
-const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', delvis:'Markerte delvis ferdig', avvik:'Registrerte avvik', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten'};
+const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', delvis:'Markerte delvis ferdig', avvik:'Registrerte avvik', 'frigjort':'La tilbake i køen (koordinator)', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten'};
 async function showHistory(id){
   const d = S.data.get(id); if (!d) return;
   try{
@@ -419,7 +447,7 @@ function toast(msg, btn, fn, ms=3200){
   if (btn){ b.textContent=btn; b.classList.remove('hidden'); b.onclick=()=>{t.classList.remove('on'); fn();}; } else b.classList.add('hidden');
   t.classList.add('on'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('on'), ms);
 }
-function modal({title,text,ok='OK',cancel='Avbryt',danger=false,input=null,value=''}){
+function modal({title,text,ok='OK',cancel='Avbryt',danger=false,input=null,value='',dismiss}){
   return new Promise(res=>{
     const root=$('#modalRoot');
     root.innerHTML = `<div class="modal-bg"><div class="modal fade" role="dialog" aria-modal="true">
@@ -429,7 +457,8 @@ function modal({title,text,ok='OK',cancel='Avbryt',danger=false,input=null,value
     const close=v=>{root.innerHTML='';res(v);};
     $('#mOk').onclick=()=>{ if(input){ close($('#mIn').value); } else close(true); };
     const no=$('#mNo'); if(no) no.onclick=()=>close(input?null:false);
-    $('.modal-bg').onclick=e=>{ if(e.target.classList.contains('modal-bg')) close(input?null:false); };
+    // dismiss: hva et klikk utenfor dialogen gir (standard: som Avbryt). Brukes når Avbryt selv er et valg.
+    $('.modal-bg').onclick=e=>{ if(e.target.classList.contains('modal-bg')) close(dismiss!==undefined?dismiss:(input?null:false)); };
     if (input){ setTimeout(()=>$('#mIn').focus(),50); $('#mIn').onkeydown=e=>{ if(e.key==='Enter') $('#mOk').click(); }; }
   });
 }
@@ -505,8 +534,9 @@ function route(){
   const ok = views().map(v=>v.k);
   if (ok.includes(h) || h==='info') S.view = h;
   else S.view = noData() ? 'info' : defaultView();
+  if (S.me?.mustChange){ render(); return; }
   if (S.view==='konto') loadMyLog();
-  if (S.view==='admin' && S.canEdit){ loadUsers(); loadScreens(); if (S.admTab==='logg') loadLog(); }
+  if (S.view==='admin' && S.canEdit){ loadUsers(); loadScreens(); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); }
   S.sheet = null;
   render(); window.scrollTo(0,0);
 }
@@ -560,10 +590,10 @@ function render(){
     if (e && S.view==='migrer') S.view = 'info';
     else if (!e && S.view==='info') S.view = defaultView();
   }
-  const vs = loggedIn ? views() : [];
+  const vs = loggedIn && !S.me.mustChange ? views() : [];
   const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}">${v.i}<span>${v.t}</span></a>`).join('');
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
-  $('#bnav').classList.toggle('hidden', !loggedIn);
+  $('#bnav').classList.toggle('hidden', !loggedIn || !!S.me.mustChange);
   morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${themeBtn()}` : '');
   const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
   document.title = (t ? t+' · ' : '') + 'EPJ-migrering';
@@ -573,6 +603,7 @@ function render(){
   if (S.screen && S.screenErr) html = `<div class="empty" data-key="v-screen-err" style="padding:80px 16px;font-size:16px">${esc(S.screenErr)}</div>`;
   else if (!S.authChecked) html = loadingView();
   else if (!loggedIn) html = authView();
+  else if (S.me.mustChange) html = mustChangeView();
   else if (!S.configLoaded) html = loadingView();
   else if (S.view==='dashboard') html = dashView();
   else if (S.view==='admin') html = adminView();
@@ -583,7 +614,7 @@ function render(){
   // ark og bekreftelse ligger i eget lag – flyttes aldri, så animasjoner spilles bare én gang
   morph($('#overlay'), (loggedIn && S.view==='migrer' && S.configLoaded) ? sheetView(rows(), now()) + celebrateView() : (loggedIn && S.view==='dashboard' && S.configLoaded ? dcView() : ''));
   document.body.classList.toggle('locked', !!S.sheet);
-  document.body.classList.toggle('authing', S.authChecked && !loggedIn && !S.screen);
+  document.body.classList.toggle('authing', S.authChecked && (!loggedIn || !!S.me.mustChange) && !S.screen);
 }
 function loadingView(){
   if (S.stale) return `<div class="empty" data-key="v-load" style="padding:80px 0">Får ikke kontakt med serveren ennå. Sjekk nettverket – siden prøver videre av seg selv.</div>`;
@@ -695,6 +726,7 @@ async function afterLogin(user){
   if (ls.get('curUser')!==user.id){ S.cur=null; ls.set('cur',null); }
   ls.set('curUser', user.id);
   route();
+  if (user.mustChange) return; // først nytt passord (mustChangeView), deretter lastes data
   try { await loadState(); } catch(e){ handleWriteErr(e); }
   connect();
 }
@@ -752,9 +784,28 @@ function kontoView(){
 async function submitPassword(form){
   const f = Object.fromEntries(new FormData(form));
   if (f.password!==f.password2){ S.kontoMsg={ok:false,text:'De nye passordene er ikke like.'}; render(); return; }
-  try{ await api('POST','/api/me/password',{current:f.current, password:f.password}); form.reset(); S.kontoMsg={ok:true,text:'✓ Passordet er endret.'}; }
+  try{
+    await api('POST','/api/me/password',{current:f.current, password:f.password}); form.reset(); S.kontoMsg={ok:true,text:'✓ Passordet er endret.'};
+    if (S.me.mustChange){ S.me.mustChange = false; S.kontoMsg = null; toast('Passordet er lagret. Velkommen!'); return afterLogin(S.me); }
+  }
   catch(e){ S.kontoMsg={ok:false,text:e.message}; }
   render();
+}
+/** Første innlogging med startpassord fra koordinatoren: velg eget passord før noe annet. */
+function mustChangeView(){
+  const m = S.kontoMsg;
+  return `<div class="auth fade" data-key="v-mustchange"><div class="card">
+    <div class="logo">${IC.logo}</div>
+    <h1>Velg ditt eget passord</h1>
+    <p class="sub">Hei ${esc(S.me.name)}! Du er logget inn med et startpassord. Velg et nytt passord som bare du kjenner, før du fortsetter.</p>
+    <form data-form="password">${m&&!m.ok?`<div class="err" role="alert">${esc(m.text)}</div>`:''}
+      <input type="text" name="username" value="${esc(S.me.username)}" autocomplete="username" class="hidden" data-keep>
+      <div class="field"><label for="mcCur">Startpassord (fra lappen)</label><input class="input" id="mcCur" name="current" type="password" data-keep required autocomplete="current-password"></div>
+      <div class="field"><label for="mcNew">Nytt passord <span class="muted" style="font-weight:400">(minst 8 tegn)</span></label><input class="input" id="mcNew" name="password" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
+      <div class="field"><label for="mcNew2">Gjenta nytt passord</label><input class="input" id="mcNew2" name="password2" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
+      <button class="btn primary" type="submit" style="width:100%">Lagre og fortsett</button>
+    </form>
+    <p class="note-sm auth-foot"><button class="btn ghost sm" type="button" data-act="logout">Logg ut</button></p></div></div>`;
 }
 async function logout(){
   try{ await api('POST','/api/logout'); }catch{}
@@ -1084,7 +1135,8 @@ function dashCelebrate(fresh, b0, avd0){
   c.cnt = cnt; c.items = items.slice(-3); c.total = {n:b1.n, t:b1.t};
   const dur = c.kind==='big' ? 8000 : 6000;
   S.dc = {...c, stats, key:'dc'+Date.now(), until:Date.now()+dur};
-  if (c.kind==='big') fireworks(26, 6500); else fireworks(Math.min(4, 1+Math.ceil(fresh.length/2)), 1600);
+  // Fyrverkeri bare ved milepæler (avdeling ferdig, hver 10. prosent, alt ferdig). Hver enkelt ferdig bruker vises bare med det lille infokortet.
+  if (c.kind==='big') fireworks(26, 6500);
   clearTimeout(dcT); dcT = setTimeout(()=>{ S.dc=null; render(); }, dur);
   schedule();
 }
@@ -1223,7 +1275,11 @@ function dashView(){
   const activeNow = new Set(all.filter(r=>st(r,t)==='pagar').map(r=>r.claimBy)).size;
 
   // per avdeling
-  const per = avdKeys().map(k=>{ const list = avdRows(k); const cc = counts(list, t); return {k, navn:avdName(k), ...cc, p:pct(cc.ferdig+cc.avvik, cc.total)}; });
+  const per = avdKeys().map(k=>{ const list = avdRows(k); const cc = counts(list, t); return {k, navn:avdName(k), ...cc, p:pct(cc.ferdig+cc.avvik, cc.total), tid:tidStats(list)}; });
+  const tidAlle = tidStats(all);
+  // Pågår nå: lengst først. Infoskjermen viser ikke dette (EPJ-ID og navn).
+  const pagaar = S.screen ? [] : all.filter(r=>st(r,t)==='pagar').sort((a,b)=>(a.claimAt||t)-(b.claimAt||t));
+  const nLong = pagaar.filter(r=>r.claimAt && t-r.claimAt>LONG_CLAIM_MS).length;
   const sorters = {navn:(a,b)=>a.navn.localeCompare(b.navn,'nb'), p:(a,b)=>b.p-a.p || a.navn.localeCompare(b.navn,'nb'), ny:(a,b)=>b.ny-a.ny, avvik:(a,b)=>b.avvik-a.avvik};
   per.sort(sorters[S.sortAvd]||sorters.navn);
   if (fixedLayout()) per.sort((a,b)=>b.avvik-a.avvik || (b.ny+b.pagar)-(a.ny+a.pagar) || a.navn.localeCompare(b.navn,'nb')); // uten scrolling: det som trenger mest først
@@ -1246,19 +1302,21 @@ function dashView(){
           <div class="legend"><span><i class="seg-ferdig"></i>Ferdig ${fmt(c.ferdig)}</span><span><i class="seg-delvis"></i>Delvis ${fmt(c.delvis)}</span><span><i class="seg-avvik"></i>Avvik ${fmt(c.avvik)}</span><span><i class="seg-pagar"></i>Pågår ${fmt(c.pagar)}</span><span><i class="seg-ny"></i>Gjenstår ${fmt(c.ny)}</span></div></div>
       </div>
     </div>
-    <div class="span-12 kpis">
+    <div class="span-12 kpis k7">
       ${kpi('Ferdig', fmt(c.ferdig), pct(c.ferdig,c.total)+' % av totalt', 'var(--good)')}
       ${kpi('Avvik', fmt(c.avvik), 'til oppfølging', 'var(--warn)')}
       ${kpi('Gjenstår', fmt(c.ny+c.pagar), fmt(c.pagar)+' under arbeid nå', 'var(--rest)')}
       ${kpi('I dag', fmt(today), fmt(lastHour)+' siste time')}
       ${kpi('Aktive nå', fmt(activeNow), activeNow===1?'medarbeider':'medarbeidere')}
       ${kpi('Estimat', estDays==null?'–':(estDays===0?'Ferdig':'~'+fmt(estDays)+' d'), avgDay?`snitt ${fmt(Math.round(avgDay))} per arbeidsdag`:'for lite data ennå')}
+      ${kpi('Tid per bruker', tidAlle?fmtDur(tidAlle.avg):'–', tidAlle?`snitt · median ${fmtDur(tidAlle.median)}`:'ingen målinger ennå')}
     </div>
+    ${pagaar.length?pagaarCard(pagaar, nLong, t):''}
     <div class="card pad span-8">
       <h2>Status per avdeling ${pageNote(pA)}</h2>
       ${per.length?`<div class="tbl-wrap${scrolly(pA)}"><table>
-        <thead><tr>${thS('navn','Avdeling')}<th class="avd-bar">Fremdrift</th>${thS('p','Behandlet','r')}<th class="r">Ferdig</th>${thS('avvik','Avvik','r')}<th class="r">Pågår</th>${thS('ny','Gjenstår','r')}</tr></thead>
-        <tbody>${pA.items.map(a=>`<tr><td><b style="font-weight:600">${esc(a.navn)}</b></td><td class="avd-bar">${segBar(a)}</td><td class="r num"><b>${Math.floor(a.p)} %</b></td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.pagar)}</td><td class="r num">${fmt(a.ny)}</td></tr>`).join('')}${fillRows(pA,()=>'<tr class="fill" aria-hidden="true"><td colspan="6">&nbsp;</td></tr>')}</tbody></table></div>`:'<div class="empty">Ingen avdelinger ennå.</div>'}
+        <thead><tr>${thS('navn','Avdeling')}<th class="avd-bar">Fremdrift</th>${thS('p','Behandlet','r')}<th class="r">Ferdig</th>${thS('avvik','Avvik','r')}<th class="r">Pågår</th>${thS('ny','Gjenstår','r')}<th class="r" title="Snitt behandlingstid per bruker">Tid/bruker</th></tr></thead>
+        <tbody>${pA.items.map(a=>`<tr><td><b style="font-weight:600">${esc(a.navn)}</b></td><td class="avd-bar">${segBar(a)}</td><td class="r num"><b>${Math.floor(a.p)} %</b></td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.pagar)}</td><td class="r num">${fmt(a.ny)}</td><td class="r num">${a.tid?fmtDur(a.tid.avg):'–'}</td></tr>`).join('')}${fillRows(pA,()=>'<tr class="fill" aria-hidden="true"><td colspan="8">&nbsp;</td></tr>')}</tbody></table></div>`:'<div class="empty">Ingen avdelinger ennå.</div>'}
     </div>
     <div class="card pad span-4 people">
       <h2>Medarbeidere ${pageNote(pP)}</h2>
@@ -1269,6 +1327,13 @@ function dashView(){
       ${S.screen?`<p class="sub" style="margin:4px 0 0">${avvik.length?`${fmt(avvik.length)} ${avvik.length===1?'bruker':'brukere'} trenger oppfølging. Detaljer vises kun for innloggede.`:'Ingen avvik registrert.'}</p>`:avvik.length?`<div class="${scrolly(pV).trim()}">${pV.items.map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${timeStr(r.doneAt)}</div></div>${S.readOnly?'':`<button class="btn sm ghost" data-act="reopen" data-reopen="${esc(r._id)}">Gjenåpne</button>`}</div>`).join('')}</div>`:'<div class="empty">Ingen avvik registrert 👍</div>'}
     </div>
   </div></div>`;
+}
+/** «Pågår nå»: hvem jobber med hvilken bruker, og hvor lenge. Lange reservasjoner merkes, og koordinatoren kan legge dem tilbake i køen. */
+function pagaarCard(list, nLong, t){
+  const pg = paged(list, 5);
+  return `<div class="card pad span-12"><h2>Pågår nå <span class="badge pagar" style="margin-left:6px">${fmt(list.length)}</span>${nLong?` <span class="badge avvik" style="margin-left:4px">${fmt(nLong)} over ${LONG_CLAIM_MS/3600e3} t</span>`:''} ${pageNote(pg)}</h2>
+    <div class="${scrolly(pg).trim()}">${pg.items.map(r=>{ const dur = r.claimAt ? t-r.claimAt : null, long = dur!=null && dur>LONG_CLAIM_MS;
+      return `<div class="row"><div class="avatar">${esc(initials(name(r.claimBy)))}</div><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div class="rsub">${esc(name(r.claimBy))} · ${dur==null?'startet før tidsmåling':'i '+fmtDur(dur)}${long?' <span class="badge avvik">lenge</span>':''}</div></div>${S.canEdit?`<button class="btn sm ghost" data-act="freeRow" data-id="${esc(r._id)}">Legg tilbake i køen</button>`:''}</div>`; }).join('')}</div></div>`;
 }
 function dayChart(days){
   return barChart(days.map(d=>{ const dt=new Date(d.d0); return {n:d.n, label:`${dt.getDate()}.${dt.getMonth()+1}`, tip:`${dt.toLocaleDateString('nb-NO',{weekday:'short',day:'numeric',month:'short'})}: ${d.n} behandlet`}; }),'Behandlede brukere per dag');
@@ -1350,6 +1415,40 @@ async function loadMyLog(){
   }catch(e){ S.myLog = []; S.myPg = null; handleWriteErr(e); }
   finally{ S.myLogBusy = false; schedule(); }
 }
+async function loadRapport(){
+  S.rapBusy = true; S.rapErr = '';
+  try{ S.rap = await api('GET','/api/rapport'); }
+  catch(e){ S.rapErr = e.message || 'Kunne ikke hente rapporten.'; }
+  S.rapBusy = false; render();
+}
+/** Rapport: status, tidsbruk og deltakelse per avdeling og totalt. Kan skrives ut (eller lagres som PDF) og lastes ned som CSV. */
+function rapportCard(){
+  const r = S.rap;
+  const head = `<div class="rap-head"><div><h2 style="margin:0">Rapport${r?.tittel?' · '+esc(r.tittel):''}</h2><p class="sub" style="margin:4px 0 0">${r?'Laget '+esc(logTime(r.generert)):'Henter …'}</p></div>
+    <div class="rap-acts"><button class="btn ghost sm" data-act="rapRefresh">Oppdater</button><button class="btn ghost sm" data-act="rapPrint">Skriv ut / PDF</button><a class="btn ghost sm" href="/api/rapport.csv" download>${IC.download} CSV</a></div></div>`;
+  if (S.rapErr) return `<div class="card pad">${head}<div class="empty">${esc(S.rapErr)}</div></div>`;
+  if (!r) return `<div class="card pad">${head}<div class="skel" style="height:220px"></div></div>`;
+  const T = r.total, d = ms=>ms==null?'–':fmtDur(ms), dt = ms=>ms?new Date(ms).toLocaleDateString('nb-NO'):'–';
+  const timer = ms=>fmt(Math.round(ms/360000)/10)+' t';
+  const avdRow = (a, tot) => `<tr${tot?' class="rap-tot"':''}><td>${tot?'<b>Totalt</b>':esc(a.navn)}</td><td class="r num">${fmt(a.brukere)}</td><td class="r num">${fmt(a.ferdig)}</td><td class="r num">${a.avvik?`<span class="badge avvik">${fmt(a.avvik)}</span>`:'0'}</td><td class="r num">${fmt(a.delvis)}</td><td class="r num">${fmt(a.pagar+a.gjenstar)}</td><td class="r num"><b>${fmt(a.behandletPct)} %</b></td><td class="r num">${fmt(a.deltakere)}</td><td class="r num">${d(a.tid.snitt)}</td><td class="r num">${d(a.tid.median)}</td><td class="r num">${a.tid.sum?timer(a.tid.sum):'–'}</td></tr>`;
+  return `<div class="card pad rapport">${head}
+    <div class="kpis" style="margin:14px 0">
+      ${kpi('Migrert', fmt(T.ferdig+T.avvik), `${fmt(T.behandletPct)} % av ${fmt(T.brukere)} brukere`, 'var(--good)')}
+      ${kpi('Avvik', fmt(T.avvik), T.ferdig+T.avvik?pct(T.avvik,T.ferdig+T.avvik)+' % av behandlede':'–', 'var(--warn)')}
+      ${kpi('Gjenstår', fmt(T.gjenstar+T.pagar+T.delvis), `${fmt(T.delvis)} delvis · ${fmt(T.pagar)} pågår`, 'var(--rest)')}
+      ${kpi('Ansatte deltatt', fmt(T.deltakere), `${fmt(T.arbeidsdager)} arbeidsdager`)}
+      ${kpi('Tid per bruker', d(T.tid.snitt), T.tid.malt?`snitt · median ${d(T.tid.median)}`:'ingen målinger ennå')}
+      ${kpi('Samlet tidsbruk', T.tid.sum?timer(T.tid.sum):'–', `${fmt(T.tid.malt)} brukere med målt tid`)}
+    </div>
+    <p class="note-sm">Periode: ${dt(T.forste)} – ${dt(T.siste)}. Tid per bruker er fra reservasjonen startet til brukeren ble markert ferdig eller avvik (øktene legges sammen hvis brukeren er behandlet flere ganger). Brukere behandlet før tidsmålingen kom, er ikke med i tidstallene.</p>
+    <h3 class="rap-h">Per avdeling</h3>
+    <div class="tbl-wrap"><table class="rap-tbl"><thead><tr><th>Avdeling</th><th class="r">Brukere</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Delvis</th><th class="r">Gjenstår</th><th class="r">Behandlet</th><th class="r">Ansatte</th><th class="r">Tid snitt</th><th class="r">Median</th><th class="r">Samlet</th></tr></thead>
+      <tbody>${r.avdelinger.map(a=>avdRow(a)).join('')}${avdRow(T, true)}</tbody></table></div>
+    <h3 class="rap-h">Per medarbeider</h3>
+    ${r.medarbeidere.length?`<div class="tbl-wrap"><table class="rap-tbl"><thead><tr><th>Medarbeider</th><th class="r">Behandlet</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Delvis</th><th class="r">Tid snitt</th><th class="r">Median</th><th>Første</th><th>Siste</th></tr></thead>
+      <tbody>${r.medarbeidere.map(m=>`<tr><td>${esc(m.navn)}</td><td class="r num"><b>${fmt(m.behandlet)}</b></td><td class="r num">${fmt(m.ferdig)}</td><td class="r num">${fmt(m.avvik)}</td><td class="r num">${fmt(m.delvis)}</td><td class="r num">${d(m.tid.snitt)}</td><td class="r num">${d(m.tid.median)}</td><td class="rsub">${dt(m.forste)}</td><td class="rsub">${dt(m.siste)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Ingen har behandlet brukere ennå.</div>'}
+  </div>`;
+}
 async function loadLog(){
   S.logBusy = true; S.logErr = '';
   try{
@@ -1377,6 +1476,8 @@ function logDesc(l){
   if (l.handling==='sjekkliste endret'){ const it = checklist().find(x=>x.id===d.punkt); return `«${it?it.tekst:d.punkt}» ${d.på?'krysset av':'fjernet'}`; }
   if (l.handling==='avvik') return d.notat ? '«'+d.notat+'»' : '';
   if (l.handling==='overtatt') return d.fra ? 'overtok fra '+name(d.fra) : '';
+  if (l.handling==='frigjort') return d.fra ? 'fra '+name(d.fra)+(d.siden?' (reservert '+timeStr(d.siden)+')':'') : '';
+  if (l.handling==='ferdig' && d.ikkeAvvik) return 'notatet ble bekreftet som ikke avvik';
   if (l.handling==='gjenåpnet') return d.fra ? 'var '+d.fra : '';
   return Object.entries(d).map(([k,v])=>`${k}: ${Array.isArray(v)?v.join(', '):v}`).join(' · ');
 }
@@ -1485,11 +1586,72 @@ function usersCard(){
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit">${IC.plus} Opprett konto</button><button class="btn ghost" type="button" data-act="uNewClose">Avbryt</button></div>
       <p class="note-sm">Gi passordet til personen. De kan bytte det selv under <b>Konto</b>. Du kan også sende en innloggingslenke/QR-kode fra tabellen.</p>
     </form>`:''}
+    ${S.bulkOpen?bulkForm(roleOpts):''}
+    ${S.startpw?startpwCard():''}
     ${!list ? '<div class="skel" style="height:120px"></div>' : `<div class="stbl-wrap"><div class="stbl-bar">
       <div class="stat ${nOn>0?'on':''}"><span class="dot ${nOn>0?'on':''}"></span>${nOn} av ${nAct} ${nAct===1?'konto':'kontoer'} online</div>
-      <div class="ibtns" style="align-items:center">${S.newUserOpen?'':`<button class="btn sm primary" data-act="uNew">${IC.plus} Ny konto</button>`}</div>
+      <div class="ibtns" style="align-items:center">${S.newUserOpen||S.bulkOpen?'':`<button class="btn sm ghost" data-act="uFresh">${ICN.key} Nye startpassord</button><button class="btn sm ghost" data-act="uBulk">${IC.upload} Importer mange</button><button class="btn sm primary" data-act="uNew">${IC.plus} Ny konto</button>`}</div>
     </div><table class="stbl"><thead><tr><th>Navn</th><th>Rolle</th><th>Status</th><th>IP-adresse</th><th>Enhet</th><th class="r">Behandlet</th><th>Sist innlogget</th><th class="r">Handlinger</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`}
   </div>`;
+}
+/* ---- Masseimport av kontoer og utskrift av startpassord ---- */
+function bulkForm(roleOpts){
+  const b = S.bulk || {};
+  return `<form data-form="bulkUsers" class="newuser">
+    <h3 style="margin:0 0 8px;font-size:16px">Importer mange medarbeidere</h3>
+    <p class="note-sm" style="margin:0 0 10px">Én person per linje: <b>navn</b>, og eventuelt <b>brukernavn</b> og <b>rolle</b> (medarbeider, leser eller koordinator) skilt med tabulator, semikolon eller komma. Du kan lime inn rett fra Excel. Uten brukernavn lages det av navnet (kari.nordmann). Alle får et startpassord som må byttes ved første innlogging.</p>
+    <div class="field"><label for="buText">Liste</label><textarea class="input" id="buText" name="text" rows="7" data-keep required placeholder="Kari Nordmann&#10;Ola Hansen;ola.h;leser&#10;Per Olsen">${esc(b.text||'')}</textarea></div>
+    <div class="field"><label for="buRole">Rolle når den ikke er oppgitt</label><select class="input" id="buRole" name="role" data-keep>${roleOpts('medarbeider')}</select></div>
+    ${b.busy?`<p class="sub"><span class="spin"></span> Oppretter ${fmt(b.done||0)} av ${fmt(b.total||0)} …</p>`:''}
+    ${b.errors?.length?`<div class="err" style="margin:0 0 12px">${fmt(b.errors.length)} ble ikke opprettet:<br>${b.errors.slice(0,20).map(e=>`${esc(e.name||e.username||'(tom)')}: ${esc(e.error)}`).join('<br>')}${b.errors.length>20?'<br>…':''}</div>`:''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit" ${b.busy?'disabled':''}>${IC.plus} Opprett kontoer</button><button class="btn ghost" type="button" data-act="uBulkClose">Lukk</button></div>
+  </form>`;
+}
+/** Startpassordene vises bare her, rett etter at de er laget. Lappene skrives ut én per person. */
+function startpwCard(){
+  const p = S.startpw, url = location.origin + '/#migrer';
+  return `<div class="newuser startpw">
+    <h3 style="margin:0 0 6px;font-size:16px">Startpassord for ${fmt(p.list.length)} ${p.list.length===1?'konto':'kontoer'}</h3>
+    <p class="note-sm" style="margin:0 0 10px"><b>Passordene vises bare nå.</b> Skriv ut lappene eller last ned lista før du lukker. Hver person må velge eget passord første gang de logger inn. Mister noen lappen, lager du et nytt startpassord.</p>
+    <div class="tbl-wrap" style="max-height:260px;overflow:auto"><table><thead><tr><th>Navn</th><th>Brukernavn</th><th>Startpassord</th><th>Rolle</th></tr></thead>
+      <tbody>${p.list.map(u=>`<tr><td>${esc(u.name)}</td><td><code>${esc(u.username)}</code></td><td><code>${esc(u.password)}</code></td><td>${esc(ROLE_LABEL[u.role]||u.role)}</td></tr>`).join('')}</tbody></table></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn primary" data-act="pwPrint">Skriv ut lapper</button><button class="btn ghost" data-act="pwCsv">${IC.download} Last ned liste (CSV)</button><button class="btn ghost" data-act="pwClose">Ferdig</button></div>
+    <div class="lapper" aria-hidden="true">${p.list.map(u=>`<div class="lapp"><div class="lapp-t">${esc(S.config?.tittel||'EPJ-migrering')}</div><div class="lapp-n">${esc(u.name)}</div>
+      <dl><dt>Adresse</dt><dd>${esc(url)}</dd><dt>Brukernavn</dt><dd><code>${esc(u.username)}</code></dd><dt>Startpassord</dt><dd><code>${esc(u.password)}</code></dd></dl>
+      <div class="lapp-f">Du må velge ditt eget passord første gang du logger inn. Kast lappen etterpå.</div></div>`).join('')}</div>
+  </div>`;
+}
+/** «Kari Nordmann;kari.n;leser» → {name, username, role}. Første linje hoppes over hvis den ser ut som en overskrift. */
+function parseBulk(text, defRole){
+  const lines = String(text).split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const out = [];
+  for (const [i,l] of lines.entries()){
+    const parts = l.split(l.includes('\t') ? '\t' : l.includes(';') ? ';' : ',').map(x=>x.trim());
+    if (i===0 && /^(fullt\s+)?navn$/i.test(parts[0])) continue;
+    out.push({name:parts[0], username:parts[1]||'', role:parts[2]||defRole});
+  }
+  return out;
+}
+async function runBulk(path, chunks){
+  const created = [], errors = [];
+  for (const body of chunks){
+    try{ const r = await api('POST', path, body); created.push(...r.created); errors.push(...r.errors.map(e=>({...e}))); }
+    catch(e){ errors.push({name:'', error:e.message||'Feil'}); break; }
+    if (S.bulk) { S.bulk.done = created.length + errors.length; render(); }
+  }
+  return {created, errors};
+}
+async function submitBulk(form){
+  const f = Object.fromEntries(new FormData(form));
+  const list = parseBulk(f.text, f.role);
+  if (!list.length){ toast('Lista er tom.'); return; }
+  S.bulk = {text:f.text, busy:true, done:0, total:list.length}; render();
+  const chunks = []; for (let i=0;i<list.length;i+=25) chunks.push({users:list.slice(i,i+25)});
+  const {created, errors} = await runBulk('/api/users/bulk', chunks);
+  S.bulk = {text: errors.length ? errors.map(e=>e.name).filter(Boolean).join('\n') : '', busy:false, errors};
+  if (!errors.length) S.bulkOpen = false;
+  if (created.length){ S.startpw = {list:created}; toast(`${created.length} ${created.length===1?'konto':'kontoer'} opprettet.`); }
+  await loadUsers(); render();
 }
 function adminView(){
   if (!S.canEdit) return `<div class="empty">Kun for koordinator.</div>`;
@@ -1520,8 +1682,8 @@ function adminView(){
   }
   const items = checklist();
   const tittel = S.titleDraft ?? S.config?.tittel ?? '';
-  const tab = ['users','import','ferdige','oppsett','infoskjerm','logg','eksport'].includes(S.admTab) ? S.admTab : 'import';
-  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi']];
+  const tab = ['users','import','ferdige','rapport','oppsett','infoskjerm','logg','eksport'].includes(S.admTab) ? S.admTab : 'import';
+  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi']];
   const body = {
     users: `${usersCard()}`,
     import: `<div>
@@ -1544,6 +1706,7 @@ function adminView(){
     </div>
     </div>`,
     ferdige: doneCard(),
+    rapport: rapportCard(),
     infoskjerm: screenCard(),
     logg: logCard(),
     eksport: `<div>
@@ -1775,8 +1938,36 @@ const ACT = {
     try{ await api('DELETE',`/api/screens/${x.id}`); await loadScreens(); toast('Skjermen er slettet.'); }
     catch(e){ toast(e.message||'Kunne ikke slette.'); }
   },
-  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); render(); },
+  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); render(); },
   donePage: t=>{ S.doneSide += +t.dataset.d; render(); },
+  uBulk: ()=>{ S.bulkOpen=true; S.newUserOpen=false; S.bulk=null; render(); setTimeout(()=>$('#buText')?.focus(),50); },
+  uBulkClose: ()=>{ S.bulkOpen=false; S.bulk=null; render(); },
+  uFresh: async ()=>{
+    const never = (S.adminUsers||[]).filter(u=>u.active && u.id!==S.me.id && !u.last_login);
+    if (!never.length){ toast('Alle aktive kontoer har logget inn. Bruk nøkkelknappen for å gi én person nytt passord.'); return; }
+    if (!(await modal({title:`Nye startpassord for ${never.length} ${never.length===1?'konto':'kontoer'}?`, text:`Gjelder kontoer som aldri har logget inn:\n${never.slice(0,15).map(u=>u.name).join(', ')}${never.length>15?' …':''}\n\nTidligere passord slutter å virke. Du får en liste og lapper du kan skrive ut.`, ok:'Lag nye startpassord'}))) return;
+    const chunks = []; for (let i=0;i<never.length;i+=25) chunks.push({ids:never.slice(i,i+25).map(u=>u.id)});
+    const {created} = await runBulk('/api/users/startpassord', chunks);
+    if (created.length) S.startpw = {list:created};
+    await loadUsers(); render();
+  },
+  pwPrint: ()=>{ document.body.classList.add('printing-lapper'); window.print(); setTimeout(()=>document.body.classList.remove('printing-lapper'), 500); },
+  pwCsv: ()=>{
+    const cell = v=>{ v=String(v??''); if (/^[=+\-@\t\r]/.test(v)) v="'"+v; return /[;"\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+    const lines = ['navn;brukernavn;startpassord;rolle;adresse', ...S.startpw.list.map(u=>[u.name,u.username,u.password,ROLE_LABEL[u.role]||u.role,location.origin+'/#migrer'].map(cell).join(';'))];
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    a.download = `startpassord-${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  },
+  pwClose: async ()=>{ if (await modal({title:'Lukke startpassordene?', text:'Passordene kan ikke vises igjen. Har du skrevet ut lappene eller lastet ned lista?', ok:'Ja, lukk'})){ S.startpw=null; render(); } },
+  rapRefresh: ()=>{ S.rap=null; render(); loadRapport(); },
+  rapPrint: ()=>{ document.body.classList.add('printing-rapport'); window.print(); setTimeout(()=>document.body.classList.remove('printing-rapport'), 500); },
+  freeRow: async t=>{
+    const d = S.data.get(+t.dataset.id); if (!d) return;
+    const dur = d.claimAt ? ' i '+fmtDur(now()-d.claimAt) : '';
+    if (!(await modal({title:'Legge tilbake i køen?', text:`${name(d.claimBy)} har hatt ${d.epjId}${dur}. Reservasjonen fjernes, og brukeren blir ledig for neste medarbeider. ${name(d.claimBy)} får beskjed. Avkrysninger og notat beholdes.`, ok:'Legg tilbake'}))) return;
+    try{ const r = await api('POST', `/api/brukere/${d.id}/release`, {}); if (r?.bruker) applyRows([r.bruker]); toast(`${d.epjId} er lagt tilbake i køen.`); }
+    catch(e){ handleWriteErr(e); }
+  },
   reopenAdm: async t=>{ const d=S.data.get(+t.dataset.reopen); if(!d) return; if (await modal({title:'Legge tilbake for ny sjekk?', text:`${d.epjId} (${ST_LABEL[d.status].toLowerCase()}, behandlet av ${name(d.doneBy)||'ukjent'}) settes tilbake i køen som «Gjenstår». Avkrysninger og notat beholdes.`, ok:'Legg tilbake', cancel:'Avbryt'})) await reopen(d.id); },
   logPage: t=>{ S.logSide = Math.max(1, S.logSide + +t.dataset.d); loadLog(); },
   myLogPage: t=>{ S.mySide = Math.max(1, S.mySide + +t.dataset.d); loadMyLog(); },
@@ -1845,6 +2036,7 @@ const FORM = {
   setup: f=>submitAuth('setup', f),
   password: f=>submitPassword(f),
   newUser: f=>createUser(f),
+  bulkUsers: f=>submitBulk(f),
   doneFilter: f=>{ const d=new FormData(f); S.doneQ={epj:String(d.get('epj')||''), status:String(d.get('status')||''), user:String(d.get('user')||'')}; S.doneSide=1; render(); },
   logFilter: f=>{ const d=new FormData(f); S.logQ={epj:String(d.get('epj')||''), user:String(d.get('user')||''), alle:d.get('alle')==='on'}; S.logSide=1; S.logRows=undefined; loadLog(); render(); },
   myLogFilter: f=>{ S.myQ=String(new FormData(f).get('epj')||''); S.mySide=1; S.myLog=undefined; loadMyLog(); render(); }

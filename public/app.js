@@ -978,14 +978,14 @@ function migView(){
     if (resume) dock = `<button class="btn primary grow" data-act="next" ${S.busy?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':'Fortsett med '+esc(resume.epjId)+' '+IC.arrow}</button>`;
     else dock = `<button class="btn primary grow" data-act="next" ${S.busy||!nLeft||S.readOnly?'disabled':''}>${S.busy?'<span class="spin" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;width:20px;height:20px"></span> Henter…':(nLeft?(qm==='delvis'?'Hent neste delvis ferdige ':'Hent neste bruker ')+IC.arrow:'Ingen flere her 🎉')}</button>`;
   }
-  return `<div class="mig${d?' cur':''}" data-key="v-migrer">
+  return `<div class="mig${d?' cur':''}${d&&infoItem()?' withinfo':''}" data-key="v-migrer">
     <div class="appbar">
       ${d?`<button class="iconbtn" data-act="back" aria-label="Tilbake til hovedsiden">${IC2.back}</button>`:''}
       <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
     </div>
     <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
-    ${body}
+    ${body}${d?ckPanel():''}
     <div class="spacer"></div>
     <div class="dock"><div class="dock-in">${dock}</div></div>
   </div>`;
@@ -999,6 +999,10 @@ function curView(d, t){
   if (s==='pagar' && d.claimBy!==S.me.id) warn = `<div class="warnbox">${IC.flag.replace('<svg','<svg width="18" height="18" style="flex:none"')}<span>${esc(name(d.claimBy))} har overtatt denne brukeren.</span></div>`;
   else if (s==='ferdig' || s==='avvik' || s==='delvis') warn = `<div class="infobox">${ST_ICON[s]} Markert som ${ST_LABEL[s].toLowerCase()} av ${esc(name(d.doneBy))} ${timeStr(d.doneAt)}.</div>`;
   const minsLeft = Math.max(0, Math.round((d.claimUntil - t)/60000));
+  // Reservasjonen fornyes hver gang noe lagres. Står man stille i 60 min, går den ut og brukeren blir ledig for andre.
+  if (!S.readOnly && s==='ny') warn = `<div class="expbox" role="alert"><div class="expbox-t">${IC2.clock.replace('<svg','<svg width="20" height="20" style="flex:none"')}<div><b>Reservasjonen har gått ut</b><div>Ingen har gjort noe med ${esc(d.epjId)} på 60 minutter, så den er ledig for andre igjen. Det du har krysset av, er lagret.</div></div></div>
+    <div class="expbox-b"><button class="btn primary" data-act="expResume" ${S.busy?'disabled':''}>Fortsett med ${esc(d.epjId)}</button><button class="btn ghost" data-act="expNext" ${S.busy?'disabled':''}>Hent neste bruker ${IC.arrow}</button></div></div>`;
+  else if (!S.readOnly && s==='pagar' && d.claimBy===S.me.id && minsLeft<=5) warn = `<div class="warnbox" role="status">${IC2.clock.replace('<svg','<svg width="18" height="18" style="flex:none"')}<span class="grow">Reservasjonen går ut om ${minsLeft<1?'under ett minutt':minsLeft+' min'} hvis ingenting lagres.</span><button class="btn sm ghost" data-act="extend">Forleng 60 min</button></div>`;
   const timer = (s==='pagar' && d.claimBy===S.me.id) ? `<span class="timer ${minsLeft<5?'low':''}">${IC2.clock}${minsLeft} min</span>`
     : s==='ny' ? `<span class="timer low">${IC2.clock}Utløpt</span>` : badge(s);
   const showNote = S.noteOpen || e.notat;
@@ -1012,11 +1016,22 @@ function curView(d, t){
     </div>
     ${warn}
     <ul class="checks">${items.map((i,n)=>{ const b = checkBlock(d,e,items,n), hasInfo = !!(i.info || i.bilder?.length), open = hasInfo && S.infoOpen===i.id;
-      return `<li><div class="ckrow"><button class="check ${e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}><span class="box">${b?IC2.lock:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button>${hasInfo?`<button class="ckinfo${open?' on':''}" data-act="ckInfo" data-k="${esc(i.id)}" aria-expanded="${open?'true':'false'}" aria-controls="ckinfo-${esc(i.id)}" aria-label="Instruksjon: ${esc(i.tekst)}">${ICN.info}</button>`:''}</div>${open?`<div class="ckinfo-t" id="ckinfo-${esc(i.id)}" role="note">${i.info?`<div class="ckinfo-txt">${esc(i.info)}</div>`:''}${i.bilder?.length?`<div class="ckimgs">${i.bilder.map((bb,k)=>`<a href="/api/bilder/${esc(bb)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(bb)}" alt="Bilde ${k+1} til «${esc(i.tekst)}»" loading="lazy"></a>`).join('')}</div>`:''}</div>`:''}</li>`; }).join('')}</ul>
+      return `<li><div class="ckrow"><button class="check ${e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}><span class="box">${b?IC2.lock:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button>${hasInfo?`<button class="ckinfo${open?' on':''}" data-act="ckInfo" data-k="${esc(i.id)}" aria-expanded="${open?'true':'false'}" aria-controls="ckpanel" aria-label="Instruksjon: ${esc(i.tekst)}">${ICN.info}</button>`:''}</div></li>`; }).join('')}</ul>
     <div class="note">${showNote
       ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" maxlength="5000" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
       : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
   </article>`;
+}
+/** Instruksjonen til et sjekkpunkt: sidepanel ved siden av kortet på store skjermer, ark fra bunnen på mobil. */
+function infoItem(){ return S.infoOpen ? checklist().find(i=>i.id===S.infoOpen && (i.info || i.bilder?.length)) || null : null; }
+function ckPanel(){
+  const it = infoItem(); if (!it) return '';
+  const n = checklist().indexOf(it)+1;
+  return `<div class="ckpanel-bg" data-act="ckInfoClose" aria-hidden="true"></div>
+  <aside class="ckpanel" id="ckpanel" role="complementary" aria-label="Instruksjon for punkt ${n}">
+    <div class="ckpanel-h"><div><div class="ckpanel-k">Instruksjon · punkt ${n}</div><h3>${esc(it.tekst)}</h3></div><button class="iconbtn" data-act="ckInfoClose" aria-label="Lukk instruksjonen">${IC.close}</button></div>
+    <div class="ckpanel-b">${it.info?`<div class="ckinfo-txt">${esc(it.info)}</div>`:''}${it.bilder?.length?`<div class="ckimgs">${it.bilder.map((bb,k)=>`<a href="/api/bilder/${esc(bb)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(bb)}" alt="Bilde ${k+1} til «${esc(it.tekst)}»" loading="lazy"></a>`).join('')}</div>`:''}</div>
+  </aside>`;
 }
 function sheetView(all, t){
   if (S.sheet==='avd'){
@@ -1860,10 +1875,9 @@ function adminView(){
       <h2>Oppsett</h2>
       <div class="field"><label for="titleIn">Navn på migreringen (vises øverst og på dashboardet)</label><input class="input" id="titleIn" data-in="title" value="${esc(tittel)}" placeholder="F.eks. Gjøvik kommune – migrering til ny EPJ"></div>
       <div class="field"><label>Sjekkliste per bruker</label>
-        <p class="note-sm" style="margin:0 0 10px">Under hvert punkt kan du skrive en instruksjon: hva medarbeideren skal gjøre og sjekke. Den vises bak <b>i</b>-ikonet ved punktet når man migrerer.</p>
-        <div id="ckList">${items.map((it,i)=>`<div class="cib" data-key="ck-${esc(it.id)}" data-bilder="${esc((it.bilder||[]).join(','))}"><div class="ci"><span class="ci-nr num">${i+1}.</span><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}" aria-label="Sjekkpunkt ${i+1}"><label class="ckann" title="Punktet må kvitteres av en annen enn den som kvitterte punktet over"><input type="checkbox" data-annen data-in="ck" ${it.annen?'checked':''} ${i===0?'disabled':''}> Annen person</label><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div>
-          <textarea class="input ci-info" data-ckinfo data-in="ck" rows="2" maxlength="2000" aria-label="Instruksjon for punkt ${i+1}" placeholder="Instruksjon (valgfri), f.eks. hvor i ny EPJ dette gjøres og hva som må kontrolleres">${esc(it.info||'')}</textarea>
-          <div class="ci-imgs">${(it.bilder||[]).map(b=>`<span class="ci-img"><img src="/api/bilder/${esc(b)}" alt="Bilde til punkt ${i+1}" loading="lazy"><button class="iconbtn" data-act="ckImgDel" data-i="${i}" data-b="${esc(b)}" aria-label="Fjern bildet">${IC.close}</button></span>`).join('')}${(it.bilder||[]).length<4?`<label class="btn sm ghost ci-add${S.ckImgBusy===i?' busy':''}">${S.ckImgBusy===i?'<span class="spin"></span> Laster opp …':IC.plus+' Bilde'}<input type="file" class="hidden" accept="image/png,image/jpeg,image/webp" data-chg="ckImg" data-i="${i}" ${S.ckImgBusy!=null?'disabled':''}></label>`:''}</div></div>`).join('')}</div>
+        <p class="note-sm" style="margin:0 0 10px">Hvert punkt kan ha en instruksjon med tekst og bilder: hva medarbeideren skal gjøre og sjekke. Den vises i et panel ved siden av når man trykker på <b>i</b>-ikonet under migreringen.</p>
+        <div id="ckList">${items.map((it,i)=>`<div class="cib" data-key="ck-${esc(it.id)}" data-bilder="${esc((it.bilder||[]).join(','))}" data-info="${esc(it.info||'')}"><div class="ci"><span class="ci-nr num">${i+1}.</span><input class="input" data-ck="${esc(it.id)}" data-in="ck" value="${esc(it.tekst)}" aria-label="Sjekkpunkt ${i+1}"><label class="ckann" title="Punktet må kvitteres av en annen enn den som kvitterte punktet over"><input type="checkbox" data-annen data-in="ck" ${it.annen?'checked':''} ${i===0?'disabled':''}> Annen person</label><button class="btn sm ghost ci-ins${it.info||it.bilder?.length?' has':''}" data-act="ckEdit" data-i="${i}" aria-label="Instruksjon for punkt ${i+1}${it.info||it.bilder?.length?' (har instruksjon)':''}">${ICN.info} ${it.info||it.bilder?.length?`Instruksjon${it.bilder?.length?` · ${it.bilder.length} ${it.bilder.length===1?'bilde':'bilder'}`:''}`:'Legg til instruksjon'}</button><button class="iconbtn" data-act="ckUp" data-i="${i}" aria-label="Flytt opp" ${i===0?'disabled':''}>${IC.up}</button><button class="iconbtn" data-act="ckDel" data-i="${i}" aria-label="Fjern">${IC.trash}</button></div></div>`).join('')}</div>
+        ${S.ckEdit?ckEditDialog():''}
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="ckAdd">${IC.plus} Legg til punkt</button><button class="btn sm primary" data-act="cfgSave">Lagre oppsett</button>${S._ckDraft||S.titleDraft!=null?'<span class="note-sm" style="align-self:center">Ulagrede endringer</span>':''}</div>
       </div>
     </div>
@@ -1998,10 +2012,10 @@ async function runImport(){
 }
 function readCkInputs(){
   return [...document.querySelectorAll('#ckList .cib')].map(row=>{
-    const el = row.querySelector('[data-ck]'), ann = row.querySelector('[data-annen]'), info = row.querySelector('[data-ckinfo]');
+    const el = row.querySelector('[data-ck]'), ann = row.querySelector('[data-annen]'), info = (row.dataset.info||'').trim();
     const it = {id:el.dataset.ck, tekst:el.value.trim()};
     if (ann && ann.checked && !ann.disabled) it.annen = true;
-    if (info && info.value.trim()) it.info = info.value.trim();
+    if (info) it.info = info;
     const bilder = (row.dataset.bilder||'').split(',').filter(Boolean);
     if (bilder.length) it.bilder = bilder;
     return it;
@@ -2028,15 +2042,32 @@ async function shrinkImage(file){
   }
   throw new Error('Klarte ikke å gjøre bildet lite nok.');
 }
-async function addCkImage(i, file){
-  if (!file) return;
-  S.ckImgBusy = i; render();
+async function addCkImage(file){
+  const ed = S.ckEdit; if (!file || !ed) return;
+  if ((ed.bilder||[]).length >= 4){ toast('Maks fire bilder per punkt.'); return; }
+  ed.busy = true; render();
   try{
     const data = await shrinkImage(file);
     const {id} = await api('POST','/api/bilder',{data});
-    const l = readCkInputs(); if (l[i]) l[i].bilder = [...(l[i].bilder||[]), id];
-    S.ckImgBusy = null; setCkDraft(l); toast('Bildet er lagt til. Husk å lagre oppsettet.');
-  }catch(e){ S.ckImgBusy = null; render(); toast(e.message||'Kunne ikke laste opp bildet.'); }
+    if (S.ckEdit===ed) ed.bilder = [...(ed.bilder||[]), id];
+  }catch(e){ toast(e.message||'Kunne ikke laste opp bildet.'); }
+  finally{ ed.busy = false; render(); }
+}
+/** Dialog for instruksjonen til ett sjekkpunkt: tekst og opptil fire bilder. «Lagre» lagrer hele oppsettet. */
+function ckEditDialog(){
+  const ed = S.ckEdit, it = checklist()[ed.i]; if (!it) return '';
+  const b = ed.bilder||[];
+  return `<div class="sheet-bg ckedit-bg" role="dialog" aria-modal="true" aria-labelledby="ckEditH">
+    <div class="sheet ckedit">
+      <div class="sheet-h"><div><div class="ckpanel-k">Instruksjon · punkt ${ed.i+1}</div><h3 id="ckEditH">${esc(it.tekst||'(uten navn)')}</h3></div><button class="iconbtn" data-act="ckEditClose" aria-label="Lukk">${IC.close}</button></div>
+      <div class="sheet-b ckedit-b">
+        <div class="field"><label for="ckEditInfo">Hva skal medarbeideren gjøre og sjekke?</label><textarea class="input" id="ckEditInfo" data-in="ckEditInfo" rows="7" maxlength="2000" placeholder="F.eks. hvor i ny EPJ dette gjøres, hva som må stemme, og hva man gjør hvis noe mangler">${esc(ed.info||'')}</textarea></div>
+        <div class="field"><label>Bilder <span class="muted" style="font-weight:400">(opptil fire, f.eks. skjermbilder)</span></label>
+          <div class="ci-imgs">${b.map(x=>`<span class="ci-img"><img src="/api/bilder/${esc(x)}" alt="Bilde til punkt ${ed.i+1}" loading="lazy"><button class="iconbtn" data-act="ckImgDel" data-b="${esc(x)}" aria-label="Fjern bildet">${IC.close}</button></span>`).join('')}${b.length<4?`<label class="btn sm ghost ci-add">${ed.busy?'<span class="spin"></span> Laster opp …':IC.plus+' Legg til bilde'}<input type="file" class="hidden" accept="image/png,image/jpeg,image/webp" data-chg="ckImg" ${ed.busy?'disabled':''}></label>`:''}</div>
+          <p class="note-sm" style="margin:6px 0 0">PNG, JPEG eller WebP. Bildet gjøres mindre før det lastes opp. Ikke bruk bilder med pasientopplysninger.</p></div>
+      </div>
+      <div class="ckedit-f"><button class="btn ghost" data-act="ckEditClose">Avbryt</button><button class="btn primary" data-act="ckEditSave" ${ed.busy?'disabled':''}>Lagre instruksjon</button></div>
+    </div></div>`;
 }
 function setCkDraft(list){ S._ckDraft = list; S.config = {...(S.config||{}), sjekkliste:list}; render(); }
 async function saveConfig(){
@@ -2086,11 +2117,19 @@ const ACT = {
   },
   check: t=>toggleCheck(t.dataset.k),
   ckInfo: t=>{ S.infoOpen = S.infoOpen===t.dataset.k ? null : t.dataset.k; render(); },
+  ckInfoClose: ()=>{ S.infoOpen = null; render(); },
   done: ()=>finish('ferdig'),
   delvis: ()=>finish('delvis'),
   avvik: ()=>finish('avvik'),
   more: ()=>{ S.sheet='more'; render(); },
   release: ()=>{ S.sheet=null; release(); },
+  expResume: async ()=>{
+    const id = S.cur; if (id==null) return;
+    const r = await op(id, 'extend');
+    if (r) toast(`Du har ${S.data.get(id)?.epjId||'brukeren'} i 60 nye minutter.`);
+    else { const d = S.data.get(id); if (d && st(d)==='pagar' && d.claimBy!==S.me.id) toast(`${name(d.claimBy)} har tatt denne. Hent neste bruker.`); }
+  },
+  expNext: ()=>nextBruker(S.cur),
   extend: async ()=>{ S.sheet=null; render(); if (S.cur!=null && await op(S.cur, 'extend')) toast('Reservert i 60 nye minutter'); },
   history: ()=>{ S.sheet=null; render(); if (S.cur!=null) showHistory(S.cur); },
   copy: ()=>{ const d=getCur(); S.sheet=null; render(); if (d) copyId(String(d.epjId)); },
@@ -2202,7 +2241,17 @@ const ACT = {
   impAgain: impReset,
   impClose: impReset,
   ckAdd: ()=>{ const l=readCkInputs(); l.push({id:'k'+Date.now().toString(36), tekst:''}); setCkDraft(l); setTimeout(()=>{const ins=document.querySelectorAll('[data-ck]'); ins[ins.length-1]?.focus();},30); },
-  ckImgDel: t=>{ const l=readCkInputs(), it=l[+t.dataset.i]; if (it){ it.bilder=(it.bilder||[]).filter(b=>b!==t.dataset.b); if(!it.bilder.length) delete it.bilder; } setCkDraft(l); },
+  ckImgDel: t=>{ if (S.ckEdit){ S.ckEdit.bilder = (S.ckEdit.bilder||[]).filter(b=>b!==t.dataset.b); render(); } },
+  ckEdit: t=>{ const i=+t.dataset.i, it=readCkInputs()[i]; if (!it) return; S.ckEdit = {i, info:it.info||'', bilder:[...(it.bilder||[])]}; render(); setTimeout(()=>$('#ckEditInfo')?.focus(),50); },
+  ckEditClose: ()=>{ S.ckEdit = null; render(); },
+  ckEditSave: async ()=>{
+    const ed = S.ckEdit; if (!ed) return;
+    const info = ($('#ckEditInfo')?.value ?? ed.info).trim();
+    const l = readCkInputs(), it = l[ed.i]; if (!it) return;
+    if (info) it.info = info; else delete it.info;
+    if (ed.bilder?.length) it.bilder = ed.bilder; else delete it.bilder;
+    S.ckEdit = null; setCkDraft(l); await saveConfig();
+  },
   ckDel: t=>{ const l=readCkInputs(); l.splice(+t.dataset.i,1); setCkDraft(l); },
   ckUp: t=>{ const l=readCkInputs(); const i=+t.dataset.i; if(i>0){[l[i-1],l[i]]=[l[i],l[i-1]];} setCkDraft(l); },
   cfgSave: ()=>saveConfig(),
@@ -2237,6 +2286,7 @@ const ACT = {
   }
 };
 const INP = {
+  ckEditInfo: t=>{ if (S.ckEdit) S.ckEdit.info = t.value; },
   bulkText: t=>{ S.bulk = {...(S.bulk||{}), text:t.value}; },
   note: t=>noteInput(t.value),
   search: t=>{ S.search=t.value; render(); },
@@ -2246,7 +2296,7 @@ const INP = {
 };
 const CHG = {
   file: t=>handleFile(t.files[0]),
-  ckImg: t=>{ addCkImage(+t.dataset.i, t.files[0]); t.value=''; },
+  ckImg: t=>{ addCkImage(t.files[0]); t.value=''; },
   bulkFile: t=>{ handleBulkFile(t.files[0]); t.value=''; },
   impSheet: t=>{ S.imp.sheet=t.value; loadSheet(); render(); },
   impId: t=>{ S.imp.ci=+t.value; buildPreview(); render(); },
@@ -2275,7 +2325,7 @@ document.addEventListener('click', e=>{
 document.addEventListener('submit', e=>{ const f=e.target; if (f.dataset && FORM[f.dataset.form]){ e.preventDefault(); FORM[f.dataset.form](f); } });
 document.addEventListener('input', e=>{ const t=e.target; if (t.dataset && INP[t.dataset.in]) INP[t.dataset.in](t); });
 document.addEventListener('change', e=>{ const t=e.target; if (t.dataset && CHG[t.dataset.chg]) CHG[t.dataset.chg](t); });
-document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
 document.addEventListener('dragover', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
 document.addEventListener('dragleave', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d) d.classList.remove('over'); });
 document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); handleFile(e.dataTransfer.files[0]); } });

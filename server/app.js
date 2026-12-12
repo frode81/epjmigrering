@@ -455,9 +455,9 @@ export async function createApp(db, opts = {}) {
     // Velg og reserver første ledige i én setning, så to medarbeidere aldri får samme bruker.
     const [got] = await db.all(
       `UPDATE brukere SET claim_by = ?, claim_until = ?, claim_at = ?, updated_at = MAX(updated_at + 1, ?)
-       WHERE id = (SELECT id FROM brukere WHERE status = 'ny' AND (claim_by IS NULL OR claim_until <= ?)${scope} ORDER BY rad LIMIT 1)
+       WHERE id = (SELECT id FROM brukere WHERE status = 'ny' AND (claim_by IS NULL OR claim_until <= ?)${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY rad LIMIT 1)
          AND status = 'ny' AND (claim_by IS NULL OR claim_until <= ?) RETURNING *`,
-      [uid, now + CLAIM_MS, now, now, now, ...args, now]);
+      [uid, now + CLAIM_MS, now, now, now, ...args, ...(exclude != null ? [exclude] : []), now]);
     if (!got) {
       const any = (await db.get(`SELECT COUNT(*) n FROM brukere WHERE status = 'ny'${scope}`, args)).n;
       return c.json({ bruker: null, busy: any > 0 });

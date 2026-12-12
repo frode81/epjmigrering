@@ -257,6 +257,8 @@ textarea.input{min-height:84px;resize:vertical}
 .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
 @media (min-width:700px){.kpis{grid-template-columns:repeat(3,1fr)}}
 @media (min-width:1200px){.kpis{grid-template-columns:repeat(6,1fr)}}
+@media (min-width:700px){.kpis.k7{grid-template-columns:repeat(4,1fr)}}
+@media (min-width:1200px){.kpis.k7{grid-template-columns:repeat(7,1fr)}}
 .kpi{padding:16px}
 .kpi .l{font-size:13px;color:var(--ink-2);display:flex;align-items:center;gap:7px}
 .kpi .l i{width:8px;height:8px;border-radius:2px;display:inline-block}
@@ -572,3 +574,32 @@ tr.fill td{border:0;visibility:hidden}
 .prof-out{width:100%;min-height:48px;gap:10px;background:var(--surface);border:1.5px solid var(--crit);color:var(--crit);font-weight:600}
 .prof-out svg{width:20px;height:20px}
 .prof-out:hover{background:var(--crit-soft)}
+
+/* Rapport (Admin → Rapport) */
+.rap-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.rap-acts{display:flex;gap:8px;flex-wrap:wrap}
+.rap-h{font-size:15px;margin:18px 0 8px}
+.rap-tbl td,.rap-tbl th{white-space:nowrap}
+.rap-tot td{border-top:2px solid var(--line);font-weight:600}
+@media print{
+  body.printing-rapport *{visibility:hidden}
+  body.printing-rapport .rapport,body.printing-rapport .rapport *{visibility:visible}
+  body.printing-rapport .rapport{position:absolute;left:0;top:0;width:100%;box-shadow:none;border:0}
+  body.printing-rapport .rap-acts{display:none}
+  body.printing-rapport .tbl-wrap{overflow:visible;max-height:none}
+}
+
+/* Startpassord: lapper for utskrift (én per person) */
+.lapper{display:none}
+@media print{
+  body.printing-lapper *{visibility:hidden}
+  body.printing-lapper .lapper,body.printing-lapper .lapper *{visibility:visible}
+  body.printing-lapper .lapper{display:grid;grid-template-columns:repeat(2,1fr);gap:0;position:absolute;left:0;top:0;width:100%}
+  .lapp{border:1px dashed #888;padding:14px 16px;break-inside:avoid;color:#000;background:#fff;font-size:12pt}
+  .lapp-t{font-size:10pt;color:#555}
+  .lapp-n{font-size:15pt;font-weight:700;margin:4px 0 8px}
+  .lapp dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:0}
+  .lapp dt{color:#555}.lapp dd{margin:0}
+  .lapp code{font-size:14pt;font-weight:700;letter-spacing:.04em}
+  .lapp-f{font-size:9pt;color:#555;margin-top:8px}
+}

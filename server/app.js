@@ -12,7 +12,7 @@ import { deviceOf, screenRow, screenUsers } from './hub.js';
 import { batchChunked } from './sql.js';
 import {
   ROLES, SESSION_MS, LOGIN_LINK_MS, COOKIE, hashPassword, verifyPassword, validatePassword, validateUsername,
-  newToken, tokenHash, parseCookies, LoginLimiter,
+  newToken, tokenHash, parseCookies, LoginLimiter, startPassword, usernameFrom,
 } from './auth.js';
 
 export { parseAllow } from './ip.js';
@@ -113,7 +113,7 @@ export async function createApp(db, opts = {}) {
   const config = async () => { const [tittel, sjekkliste] = await Promise.all([getSetting('tittel', ''), getSetting('sjekkliste', DEFAULT_CHECKS)]); return { tittel, sjekkliste }; };
   const avdMap = async () => Object.fromEntries((await db.all('SELECT id, navn FROM avdelinger')).map((a) => [a.id, { navn: a.navn }]));
   const userNames = async () => (await db.all('SELECT id, name, active FROM users')).map((u) => ({ id: u.id, name: u.name, active: !!u.active }));
-  const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role });
+  const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, mustChange: !!u.must_change });
   const logEvent = (uid, bid, handling, detaljer) => db.run(
     'INSERT INTO logg(at, user_id, bruker_id, handling, detaljer, epj_id) VALUES (?, ?, ?, ?, ?, (SELECT epj_id FROM brukere WHERE id = ?))',
     [Date.now(), uid ?? null, bid ?? null, handling, detaljer == null ? null : vault.enc(JSON.stringify(detaljer)), bid ?? null]);
@@ -121,7 +121,8 @@ export async function createApp(db, opts = {}) {
   function rowOut(r) {
     return {
       id: r.id, epjId: r.epj_id, avd: r.avd_id, status: r.status, sjekk: parseSjekk(r), sjekkAv: parseSjekkAv(r), notat: vault.dec(r.notat),
-      claimBy: r.claim_by, claimUntil: r.claim_until, doneBy: r.done_by, doneAt: r.done_at, rad: r.rad,
+      claimBy: r.claim_by, claimUntil: r.claim_until, claimAt: r.claim_at || null, doneBy: r.done_by, doneAt: r.done_at, rad: r.rad,
+      tid: r.tid_ms ?? null, // samlet behandlingstid i ms (null = ukjent)
       v: r.updated_at, // versjon: øker ved hver endring, så klienten kan se bort fra live-meldinger som kommer i feil rekkefølge
     };
   }
@@ -191,7 +192,13 @@ export async function createApp(db, opts = {}) {
     setCookie(c, tok);
   }
 
-  const auth = (c, next) => (c.get('user') ? next() : Promise.reject(new HttpError(401, 'Du må logge inn.', 'unauthenticated')));
+  // Har kontoen fått et startpassord, må personen velge eget passord før noe annet (bare /api/me/password er åpent).
+  const auth = (c, next) => {
+    const u = c.get('user');
+    if (!u) return Promise.reject(new HttpError(401, 'Du må logge inn.', 'unauthenticated'));
+    if (u.must_change && c.req.path !== '/api/me/password') return Promise.reject(new HttpError(403, 'Du må velge et nytt passord først.', 'must_change'));
+    return next();
+  };
   const canWrite = (c, next) => (c.get('user')?.role === 'leser' ? Promise.reject(new HttpError(403, 'Du har bare lesetilgang.', 'forbidden')) : next());
   const admin = (c, next) => (c.get('user')?.role === 'admin' ? next() : Promise.reject(new HttpError(403, 'Kun for koordinator.', 'forbidden')));
   const tooMany = (msg) => new HttpError(429, msg || 'For mange forsøk. Vent 15 minutter og prøv igjen.', 'rate_limited');
@@ -269,8 +276,9 @@ export async function createApp(db, opts = {}) {
     if (!(await verifyPassword(String(current || ''), me.pw))) { throw bad('Nåværende passord er feil.'); }
     await limiter.ok(ip, lk);
     const err = validatePassword(password); if (err) throw bad(err);
+    if (password === String(current)) throw bad('Velg et annet passord enn det du har nå.');
     await db.batch([
-      ['UPDATE users SET pw = ? WHERE id = ?', [await hashPassword(password), me.id]],
+      ['UPDATE users SET pw = ?, must_change = 0 WHERE id = ?', [await hashPassword(password), me.id]],
       ['DELETE FROM sessions WHERE user_id = ? AND token <> ?', [me.id, c.get('sess')]], // logg ut andre enheter
     ]);
     await hub.kick(me.id, c.get('sess')); // åpne live-forbindelser fra de andre enhetene avsluttes
@@ -375,6 +383,8 @@ export async function createApp(db, opts = {}) {
     return r;
   };
   const claimedByOther = (r, uid, now) => r.claim_by && r.claim_by !== uid && r.claim_until > now;
+  /** Når reservasjonen til uid startet: beholdes hvis uid allerede har en aktiv reservasjon på raden, ellers nå. */
+  const claimStart = (r, uid, now) => (r.claim_by === uid && r.claim_until > now && r.claim_at ? r.claim_at : now);
 
   /**
    * Les raden, la fn avgjøre hva som skal skje (og kaste 404/409 ved brudd på reglene), og skriv med «compare-and-set»:
@@ -400,7 +410,7 @@ export async function createApp(db, opts = {}) {
   // Bare reservasjoner som er eldre enn den som beholdes slippes (ved lik tid: lavere id). Hvis samme bruker henter to samtidig,
   // slipper dermed nøyaktig én av dem den andre, og brukeren sitter igjen med én reservasjon.
   async function releaseOthers(uid, keepId, now, keepUntil) {
-    const rows = await db.all(`UPDATE brukere SET claim_by = NULL, claim_until = 0, updated_at = MAX(updated_at + 1, ?) WHERE claim_by = ? AND status = 'ny' AND claim_until > ? AND id <> ? AND (claim_until < ? OR (claim_until = ? AND id < ?)) RETURNING id`, [now, uid, now, keepId, keepUntil, keepUntil, keepId]);
+    const rows = await db.all(`UPDATE brukere SET claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = MAX(updated_at + 1, ?) WHERE claim_by = ? AND status = 'ny' AND claim_until > ? AND id <> ? AND (claim_until < ? OR (claim_until = ? AND id < ?)) RETURNING id`, [now, uid, now, keepId, keepUntil, keepUntil, keepId]);
     return rows.map((r) => r.id);
   }
   const rowJson = async (c, row) => { await pushRows([row.id]); return c.json({ bruker: rowOut(row) }); };
@@ -420,9 +430,9 @@ export async function createApp(db, opts = {}) {
     // En annen som tar samme rad samtidig finner at den ikke lenger er «delvis», og får neste (eller ingen).
     if (body.status === 'delvis') {
       const [pick] = await db.all(
-        `UPDATE brukere SET status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, updated_at = MAX(updated_at + 1, ?)
+        `UPDATE brukere SET status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, claim_at = ?, updated_at = MAX(updated_at + 1, ?)
          WHERE id = (SELECT id FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY done_at, rad LIMIT 1) AND status = 'delvis' RETURNING *`,
-        [uid, now + CLAIM_MS, now, ...args, ...(exclude != null ? [exclude] : [])]);
+        [uid, now + CLAIM_MS, now, now, ...args, ...(exclude != null ? [exclude] : [])]);
       if (!pick) {
         const any = (await db.get(`SELECT COUNT(*) n FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''}`, [...args, ...(exclude != null ? [exclude] : [])])).n;
         return c.json({ bruker: null, busy: any > 0 });
@@ -434,10 +444,10 @@ export async function createApp(db, opts = {}) {
     }
     // Velg og reserver første ledige i én setning, så to medarbeidere aldri får samme bruker.
     const [got] = await db.all(
-      `UPDATE brukere SET claim_by = ?, claim_until = ?, updated_at = MAX(updated_at + 1, ?)
+      `UPDATE brukere SET claim_by = ?, claim_until = ?, claim_at = ?, updated_at = MAX(updated_at + 1, ?)
        WHERE id = (SELECT id FROM brukere WHERE status = 'ny' AND (claim_by IS NULL OR claim_until <= ?)${scope} ORDER BY rad LIMIT 1)
          AND status = 'ny' AND (claim_by IS NULL OR claim_until <= ?) RETURNING *`,
-      [uid, now + CLAIM_MS, now, now, ...args, now]);
+      [uid, now + CLAIM_MS, now, now, now, ...args, now]);
     if (!got) {
       const any = (await db.get(`SELECT COUNT(*) n FROM brukere WHERE status = 'ny'${scope}`, args)).n;
       return c.json({ bruker: null, busy: any > 0 });
@@ -459,8 +469,8 @@ export async function createApp(db, opts = {}) {
       }
       const reopen = r.status !== 'ny';
       return {
-        set: reopen ? "status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, updated_at = ?" : 'claim_by = ?, claim_until = ?, updated_at = ?',
-        args: [uid, now + CLAIM_MS, now],
+        set: reopen ? "status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?" : 'claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?',
+        args: [uid, now + CLAIM_MS, reopen ? now : claimStart(r, uid, now), now],
         after: async () => {
           changed.push(...await releaseOthers(uid, r.id, now, now + CLAIM_MS));
           if (reopen) await logEvent(uid, r.id, 'gjenåpnet', { fra: r.status });
@@ -482,10 +492,10 @@ export async function createApp(db, opts = {}) {
       const before = parseSjekk(r);
       const { sjekk, av } = applySjekk(body.sjekk, before, parseSjekkAv(r), items, uid);
       const notat = typeof body.notat === 'string' ? vault.enc(body.notat.slice(0, 5000)) : r.notat;
-      const ext = r.status === 'ny' ? { by: uid, until: now + CLAIM_MS } : { by: r.claim_by, until: r.claim_until };
+      const ext = r.status === 'ny' ? { by: uid, until: now + CLAIM_MS, at: claimStart(r, uid, now) } : { by: r.claim_by, until: r.claim_until, at: r.claim_at };
       return {
-        set: 'sjekk = ?, sjekk_av = ?, notat = ?, claim_by = ?, claim_until = ?, updated_at = ?',
-        args: [JSON.stringify(sjekk), JSON.stringify(av), notat, ext.by, ext.until, now],
+        set: 'sjekk = ?, sjekk_av = ?, notat = ?, claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?',
+        args: [JSON.stringify(sjekk), JSON.stringify(av), notat, ext.by, ext.until, ext.at, now],
         // Revisjonslogg: hvem endret hva. Notatets innhold logges ikke her, bare at det ble endret.
         after: async () => {
           for (const k of Object.keys(sjekk)) if (!!before[k] !== sjekk[k]) await logEvent(uid, r.id, 'sjekkliste endret', { punkt: k, på: sjekk[k] });
@@ -518,22 +528,37 @@ export async function createApp(db, opts = {}) {
       // «Ferdig» krever at alle punkter er kvittert. Det som ikke kan fylles ut nå, markeres «Delvis ferdig».
       if (status === 'ferdig' && !items.every((i) => sjekk[i.id])) throw bad('Alle punkter må være kvittert for å markere som ferdig. Bruk «Delvis ferdig» hvis noe ikke kan fylles ut nå.');
       const notatFinal = typeof body.notat === 'string' ? vault.enc(notat) : r.notat;
+      // Behandlingstid: denne økten (fra reservasjonen startet) legges til tidligere økter. Ukjent start gir ingen ny tid.
+      const tid = r.claim_at > 0 ? (r.tid_ms || 0) + Math.max(0, now - r.claim_at) : r.tid_ms;
+      // «Ferdig likevel» etter spørsmålet «Er dette et avvik?» logges, så det kan følges opp i ettertid.
+      const detaljer = status === 'avvik' ? { notat } : status === 'ferdig' && body.ikkeAvvik === true && notat.trim() ? { ikkeAvvik: true } : null;
       return {
-        set: 'status = ?, sjekk = ?, sjekk_av = ?, notat = ?, done_by = ?, done_at = ?, claim_by = NULL, claim_until = 0, updated_at = ?',
-        args: [status, JSON.stringify(sjekk), JSON.stringify(av), notatFinal, uid, now, now],
-        after: () => logEvent(uid, r.id, status, status === 'avvik' ? { notat } : null),
+        set: 'status = ?, sjekk = ?, sjekk_av = ?, notat = ?, done_by = ?, done_at = ?, claim_by = NULL, claim_until = 0, claim_at = 0, tid_ms = ?, updated_at = ?',
+        args: [status, JSON.stringify(sjekk), JSON.stringify(av), notatFinal, uid, now, tid ?? null, now],
+        after: () => logEvent(uid, r.id, status, detaljer),
       };
     });
     return rowJson(c, row);
   });
 
+  // Legg tilbake i køen. Koordinatoren kan også frigjøre en reservasjon som tilhører en annen (f.eks. en som er blitt stående lenge).
   app.post('/api/brukere/:id/release', auth, canWrite, async (c) => {
-    const uid = c.get('user').id;
+    const me = c.get('user'), uid = me.id;
+    let freed = null;
     const row = await mutateRow(c.req.param('id'), (r, now) => {
       if (r.status !== 'ny') throw conflict('Brukeren er allerede behandlet.');
-      if (claimedByOther(r, uid, now)) throw conflict('Reservasjonen tilhører en annen.');
-      return { set: 'claim_by = NULL, claim_until = 0, updated_at = ?', args: [now], after: () => logEvent(uid, r.id, 'lagt tilbake') };
+      const other = claimedByOther(r, uid, now);
+      if (other && me.role !== 'admin') throw conflict('Reservasjonen tilhører en annen.');
+      return {
+        set: 'claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = ?', args: [now],
+        after: async () => {
+          if (other) { freed = r.claim_by; await logEvent(uid, r.id, 'frigjort', { fra: r.claim_by, siden: r.claim_at || null }); }
+          else await logEvent(uid, r.id, 'lagt tilbake');
+        },
+      };
     });
+    // Medarbeideren som hadde brukeren, får beskjed og slutter å lagre på den (ellers ville neste lagring reservert den igjen).
+    if (freed) await hub.broadcast({ t: 'freed', id: row.id, uid: freed });
     return rowJson(c, row);
   });
 
@@ -542,7 +567,7 @@ export async function createApp(db, opts = {}) {
     const row = await mutateRow(c.req.param('id'), (r, now) => {
       if (r.status !== 'ny') throw conflict('Brukeren er allerede behandlet.');
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre har overtatt denne brukeren.');
-      return { set: 'claim_by = ?, claim_until = ?, updated_at = ?', args: [uid, now + CLAIM_MS, now] };
+      return { set: 'claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?', args: [uid, now + CLAIM_MS, claimStart(r, uid, now), now] };
     });
     return rowJson(c, row);
   });
@@ -554,7 +579,7 @@ export async function createApp(db, opts = {}) {
       // Gjenåpning skal ikke ta fra en som jobber med brukeren akkurat nå.
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre jobber med denne brukeren.');
       return {
-        set: "status = 'ny', done_by = NULL, done_at = 0, claim_by = NULL, claim_until = 0, updated_at = ?", args: [now],
+        set: "status = 'ny', done_by = NULL, done_at = 0, claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = ?", args: [now],
         after: () => logEvent(uid, r.id, 'gjenåpnet', { fra: r.status }),
       };
     });
@@ -684,7 +709,7 @@ export async function createApp(db, opts = {}) {
     const items = cfg.sjekkliste;
     const now = Date.now();
     const lbl = { ferdig: 'Ferdig', delvis: 'Delvis ferdig', avvik: 'Avvik', pagar: 'Pågår', ny: 'Gjenstår' };
-    const head = ['epj_id', 'avdeling', 'status', 'behandlet_av', 'tidspunkt', 'sjekket', 'notat'];
+    const head = ['epj_id', 'avdeling', 'status', 'behandlet_av', 'tidspunkt', 'sjekket', 'behandlingstid_min', 'notat'];
     const cell = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     const fmtTime = (ms) => ms ? new Date(ms).toLocaleString('nb-NO', { timeZone: tz }) : '';
     const lines = [head.join(';')];
@@ -692,12 +717,82 @@ export async function createApp(db, opts = {}) {
       const o = rowOut(r);
       const s = o.status !== 'ny' ? o.status : (o.claimBy && o.claimUntil > now ? 'pagar' : 'ny');
       const who = s === 'ferdig' || s === 'avvik' || s === 'delvis' ? names[o.doneBy] : s === 'pagar' ? names[o.claimBy] : '';
-      lines.push([o.epjId, avd[o.avd]?.navn, lbl[s], who, fmtTime(o.doneAt), `${items.filter((i) => o.sjekk[i.id]).length}/${items.length}`, (o.notat || '').replace(/\s+/g, ' ')].map(cell).join(';'));
+      lines.push([o.epjId, avd[o.avd]?.navn, lbl[s], who, fmtTime(o.doneAt), `${items.filter((i) => o.sjekk[i.id]).length}/${items.length}`, o.tid == null ? '' : Math.round(o.tid / 60000), (o.notat || '').replace(/\s+/g, ' ')].map(cell).join(';'));
     }
     await logEvent(c.get('user').id, null, 'status eksportert (CSV)', { antall: lines.length - 1 });
     return c.body('﻿' + lines.join('\r\n'), 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="epj-migrering-${new Date().toISOString().slice(0, 10)}.csv"`,
+    });
+  });
+
+  /* ---------------- rapport (kun koordinator) ---------------- */
+  /** Status, tidsbruk og deltakelse per avdeling og totalt. Bygges fra brukere (status og tid) og loggen (hvem som har deltatt). */
+  async function rapport() {
+    const now = Date.now();
+    const [cfg, avd, us, rows, delt, deltAlle, sist] = await Promise.all([
+      config(), avdMap(), userNames(),
+      db.all('SELECT avd_id, status, claim_by, claim_until, done_by, done_at, tid_ms FROM brukere'),
+      db.all('SELECT DISTINCT b.avd_id, l.user_id FROM logg l JOIN brukere b ON b.epj_id = l.epj_id WHERE l.user_id IS NOT NULL'),
+      db.all('SELECT DISTINCT user_id FROM logg WHERE epj_id IS NOT NULL AND user_id IS NOT NULL'),
+      db.all('SELECT user_id, MAX(at) at, MIN(at) fra FROM logg WHERE epj_id IS NOT NULL AND user_id IS NOT NULL GROUP BY user_id'),
+    ]);
+    const names = Object.fromEntries(us.map((u) => [u.id, u.name]));
+    const dag = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: tz }); // ÅÅÅÅ-MM-DD
+    const tidOf = (list) => {
+      const v = list.filter((r) => (r.status === 'ferdig' || r.status === 'avvik') && r.tid_ms != null).map((r) => r.tid_ms).sort((a, b) => a - b);
+      if (!v.length) return { malt: 0, sum: 0, snitt: null, median: null };
+      const sum = v.reduce((a, b) => a + b, 0), m = v.length >> 1;
+      return { malt: v.length, sum, snitt: Math.round(sum / v.length), median: v.length % 2 ? v[m] : Math.round((v[m - 1] + v[m]) / 2) };
+    };
+    const summary = (list, deltakere) => {
+      const n = (s) => list.filter((r) => r.status === s).length;
+      const pagar = list.filter((r) => r.status === 'ny' && r.claim_by && r.claim_until > now).length;
+      const ferdig = n('ferdig'), avvik = n('avvik');
+      const done = list.filter((r) => r.done_at > 0 && r.status !== 'ny');
+      return {
+        brukere: list.length, ferdig, avvik, delvis: n('delvis'), pagar, gjenstar: n('ny') - pagar,
+        behandletPct: list.length ? Math.round((1000 * (ferdig + avvik)) / list.length) / 10 : 0,
+        deltakere, arbeidsdager: new Set(done.map((r) => dag(r.done_at))).size,
+        forste: done.length ? Math.min(...done.map((r) => r.done_at)) : null, siste: done.length ? Math.max(...done.map((r) => r.done_at)) : null,
+        tid: tidOf(list),
+      };
+    };
+    const byAvd = new Map();
+    for (const r of rows) { if (!byAvd.has(r.avd_id)) byAvd.set(r.avd_id, []); byAvd.get(r.avd_id).push(r); }
+    const deltAvd = new Map();
+    for (const d of delt) deltAvd.set(d.avd_id, (deltAvd.get(d.avd_id) || 0) + 1);
+    const avdelinger = [...byAvd.entries()].map(([id, list]) => ({ navn: avd[id]?.navn ?? String(id), ...summary(list, deltAvd.get(id) || 0) }))
+      .sort((a, b) => a.navn.localeCompare(b.navn, 'nb'));
+    const sistMap = Object.fromEntries(sist.map((x) => [x.user_id, x]));
+    const per = new Map();
+    for (const r of rows) if (r.done_by && r.status !== 'ny') { if (!per.has(r.done_by)) per.set(r.done_by, []); per.get(r.done_by).push(r); }
+    const ids = new Set([...per.keys(), ...deltAlle.map((d) => d.user_id)]);
+    const medarbeidere = [...ids].map((id) => {
+      const list = per.get(id) || [];
+      return { navn: names[id] ?? 'Ukjent', behandlet: list.filter((r) => r.status === 'ferdig' || r.status === 'avvik').length,
+        ferdig: list.filter((r) => r.status === 'ferdig').length, avvik: list.filter((r) => r.status === 'avvik').length, delvis: list.filter((r) => r.status === 'delvis').length,
+        tid: tidOf(list), forste: sistMap[id]?.fra ?? null, siste: sistMap[id]?.at ?? null };
+    }).sort((a, b) => b.behandlet - a.behandlet || a.navn.localeCompare(b.navn, 'nb'));
+    return { generert: now, tittel: cfg.tittel, tz, total: summary(rows, deltAlle.length), avdelinger, medarbeidere };
+  }
+  app.get('/api/rapport', auth, admin, async (c) => c.json(await rapport()));
+  app.get('/api/rapport.csv', auth, admin, notCrossSite, async (c) => {
+    const r = await rapport();
+    const min = (ms) => (ms == null ? '' : Math.round(ms / 60000));
+    const t = (ms) => (ms ? new Date(ms).toLocaleString('nb-NO', { timeZone: tz }) : '');
+    const cell = (v) => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const lines = [['avdeling', 'brukere', 'ferdig', 'avvik', 'delvis', 'pagar', 'gjenstar', 'behandlet_pst', 'deltakere', 'arbeidsdager', 'forste_behandlet', 'siste_behandlet', 'tid_snitt_min', 'tid_median_min', 'tid_sum_timer', 'tid_malt_antall'].join(';')];
+    for (const a of [...r.avdelinger, { navn: 'TOTALT', ...r.total }]) {
+      lines.push([a.navn, a.brukere, a.ferdig, a.avvik, a.delvis, a.pagar, a.gjenstar, String(a.behandletPct).replace('.', ','), a.deltakere, a.arbeidsdager, t(a.forste), t(a.siste),
+        min(a.tid.snitt), min(a.tid.median), String(Math.round(a.tid.sum / 360000) / 10).replace('.', ','), a.tid.malt].map(cell).join(';'));
+    }
+    lines.push('', ['medarbeider', 'behandlet', 'ferdig', 'avvik', 'delvis', 'tid_snitt_min', 'tid_median_min', 'forste_aktivitet', 'siste_aktivitet'].join(';'));
+    for (const m of r.medarbeidere) lines.push([m.navn, m.behandlet, m.ferdig, m.avvik, m.delvis, min(m.tid.snitt), min(m.tid.median), t(m.forste), t(m.siste)].map(cell).join(';'));
+    await logEvent(c.get('user').id, null, 'rapport eksportert (CSV)');
+    return c.body('\ufeff' + lines.join('\r\n'), 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="epj-migrering-rapport-${new Date().toISOString().slice(0, 10)}.csv"`,
     });
   });
 
@@ -729,6 +824,77 @@ export async function createApp(db, opts = {}) {
     await logEvent(c.get('user').id, null, 'konto opprettet', { id, username, role });
     await hub.broadcast({ t: 'users', users: await userNames() });
     return c.json({ user: publicUser(await db.get('SELECT * FROM users WHERE id = ?', [id])) });
+  });
+
+  // Masseimport av kontoer: navn (påkrevd), brukernavn og rolle (valgfritt). Hver konto får et startpassord som må byttes ved
+  // første innlogging. Passordene returneres bare her, i klartekst, én gang; i databasen lagres bare hashen.
+  // Maks 50 per kall (hver hashing tar tid), så klienten sender større lister i flere omganger.
+  const roleOf = (v) => {
+    const r = String(v ?? '').trim().toLowerCase();
+    if (!r || r === 'medarbeider') return 'medarbeider';
+    if (r === 'admin' || r === 'koordinator') return 'admin';
+    if (r === 'leser' || r === 'kun lesing' || r === 'lesing') return 'leser';
+    return null;
+  };
+  app.post('/api/users/bulk', auth, admin, async (c) => {
+    const input = bodyOf(c).users;
+    if (!Array.isArray(input) || !input.length) throw bad('Mangler kontoer.');
+    if (input.length > 50) throw bad('Maks 50 kontoer per kall.');
+    const taken = new Set((await db.all('SELECT username FROM users')).map((u) => u.username.toLowerCase()));
+    const created = [], errors = [];
+    for (const [i, x] of input.entries()) {
+      const name = cleanName(x?.name);
+      const role = roleOf(x?.role);
+      let username = String(x?.username ?? '').trim();
+      const fail = (error) => errors.push({ i, name: name || '', username, error });
+      if (!name) { fail('Mangler navn.'); continue; }
+      if (!role) { fail('Ukjent rolle (bruk medarbeider, leser eller koordinator).'); continue; }
+      if (username) {
+        if (validateUsername(username)) { fail(validateUsername(username)); continue; }
+        if (taken.has(username.toLowerCase())) { fail('Brukernavnet er allerede i bruk.'); continue; }
+      } else {
+        const base = usernameFrom(name);
+        if (base.length < 2) { fail('Kan ikke lage brukernavn av navnet. Oppgi brukernavn.'); continue; }
+        username = base;
+        for (let n = 2; taken.has(username); n++) username = base + n;
+      }
+      const password = startPassword();
+      try {
+        const { lastId: id } = await db.run('INSERT INTO users(username, name, pw, role, active, created_at, must_change) VALUES (?, ?, ?, ?, 1, ?, 1)',
+          [username, name, await hashPassword(password), role, Date.now()]);
+        taken.add(username.toLowerCase());
+        created.push({ id, name, username, role, password });
+      } catch (e) { if (/UNIQUE/i.test(String(e?.message))) fail('Brukernavnet er allerede i bruk.'); else throw e; }
+    }
+    if (created.length) {
+      await logEvent(c.get('user').id, null, 'kontoer importert', { antall: created.length, brukernavn: created.map((u) => u.username) });
+      await hub.broadcast({ t: 'users', users: await userNames() });
+    }
+    return c.json({ created, errors });
+  });
+
+  // Nye startpassord for valgte kontoer (f.eks. alle som ikke har logget inn ennå, eller en som har mistet lappen).
+  // Gamle passord, økter og innloggingslenker slutter å virke, og personen må velge eget passord ved neste innlogging.
+  app.post('/api/users/startpassord', auth, admin, async (c) => {
+    const me = c.get('user');
+    const ids = bodyOf(c).ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 50) throw bad('Velg 1–50 kontoer.');
+    const out = [];
+    for (const id of new Set(ids.map(Number))) {
+      if (!Number.isInteger(id) || id === me.id) continue; // eget passord byttes under Konto
+      const u = await db.get('SELECT id, name, username, role, active FROM users WHERE id = ?', [id]);
+      if (!u || !u.active) continue;
+      const password = startPassword();
+      await db.batch([
+        ['UPDATE users SET pw = ?, must_change = 1 WHERE id = ?', [await hashPassword(password), id]],
+        ['DELETE FROM sessions WHERE user_id = ?', [id]],
+        ['DELETE FROM login_tokens WHERE user_id = ?', [id]],
+      ]);
+      await hub.kick(id);
+      out.push({ id, name: u.name, username: u.username, role: u.role, password });
+    }
+    if (out.length) await logEvent(me.id, null, 'nye startpassord', { antall: out.length, brukernavn: out.map((u) => u.username) });
+    return c.json({ created: out, errors: [] });
   });
 
   /** Kontoen med gitt ID, eller 404. */
@@ -778,7 +944,7 @@ export async function createApp(db, opts = {}) {
       after.push(['DELETE FROM login_tokens WHERE user_id = ?', [id]]); // ubrukte innloggingslenker dør sammen med sesjonene
     }
     // slipp reservasjoner kontoen holder
-    if (upd.active === 0) after.push([`UPDATE brukere SET claim_by = NULL, claim_until = 0, updated_at = MAX(updated_at + 1, ?) WHERE claim_by = ? AND status = 'ny'`, [Date.now(), id]]);
+    if (upd.active === 0) after.push([`UPDATE brukere SET claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = MAX(updated_at + 1, ?) WHERE claim_by = ? AND status = 'ny'`, [Date.now(), id]]);
     if (after.length) await db.batch(after);
     await logEvent(me.id, null, 'konto endret', { id, felt: keys.filter((k) => k !== 'pw').concat(upd.pw ? ['passord'] : []) });
     if (upd.active === 0) await hub.kick(id);

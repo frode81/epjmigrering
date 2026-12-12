@@ -5,6 +5,7 @@ ENV NODE_ENV=production \
     TZ=Europe/Oslo
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY vendor ./vendor
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY server ./server
 COPY migrations ./migrations

@@ -437,8 +437,8 @@ docker run … -e DATA_KEY="…" …   # eller -v /sti/nokkel:/run/secrets/datak
 - IP-adresse og enhet for åpne forbindelser holdes bare i minnet, vises bare for koordinator, og lagres ikke eller tas med i sikkerhetskopi.
 
 ### Avhengigheter
-Direkte avhengigheter: `hono` (og `@hono/node-server` for Docker/Node), `qrcode-generator`, `jsqr` og `xlsx` (SheetJS 0.20.3, hentet fra
-SheetJS sitt eget CDN siden den ikke publiseres til npm, og servert lokalt fra appen).
+Direkte avhengigheter: `hono` (og `@hono/node-server` for Docker/Node), `qrcode-generator`, `jsqr` og `xlsx` (SheetJS 0.20.3). SheetJS publiseres ikke til npm, så en kopi ligger i `vendor/xlsx-0.20.3.tgz`
+(lastet ned fra SheetJS sitt CDN; `package-lock.json` har sha512-summen). Bygget trenger derfor ikke CDN-et, og fila serveres lokalt fra appen.
 `npm audit --omit=dev` gir 0 kjente sårbarheter. Kjør den regelmessig, og bygg imaget på nytt
 for å få sikkerhetsoppdateringer i Node og basisimaget.
 

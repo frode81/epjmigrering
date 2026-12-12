@@ -1929,6 +1929,8 @@ function omCard(){
         <p>Appen er ikke laget for å ligge åpent på internett. Den skal kjøres på kommunens egen server eller plattform, og kun kunne nås fra kommunens nett eller via VPN.</p>
         <p><b>Kommunens IKT må gjennomgå og sikre løsningen før den tas i bruk.</b> Det gjelder blant annet:</p>
         ${li([
+          'Gjennomgang av kildekoden, gjerne av noen med kompetanse på sikkerhet, før appen settes i drift.',
+          'Testing av hele løsningen i et eget testmiljø med testdata, også innlogging, roller, import, eksport og sikkerhetskopi, før ekte data legges inn.',
           'Risiko- og sårbarhetsvurdering (ROS), og vurdering av personvernkonsekvenser (DPIA) dersom det er aktuelt.',
           'Drift bak HTTPS med kommunens sertifikat, og <code>COOKIE_SECURE=1</code>.',
           'Begrensning av nettverkstilgang med brannmur, VPN eller <code>ALLOW_IPS</code>.',

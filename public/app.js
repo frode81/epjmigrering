@@ -1857,8 +1857,8 @@ function adminView(){
   }
   const items = checklist();
   const tittel = S.titleDraft ?? S.config?.tittel ?? '';
-  const tab = ['users','import','ferdige','rapport','oppsett','infoskjerm','logg','eksport'].includes(S.admTab) ? S.admTab : 'import';
-  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi']];
+  const tab = ['users','import','ferdige','rapport','oppsett','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
+  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
   const body = {
     users: `${usersCard()}`,
     import: `<div>
@@ -1884,6 +1884,7 @@ function adminView(){
     </div>`,
     ferdige: doneCard(),
     rapport: rapportCard(),
+    om: omCard(),
     infoskjerm: screenCard(),
     logg: logCard(),
     eksport: `<div>
@@ -1904,6 +1905,34 @@ function adminView(){
   return `<div class="adm fade" data-key="v-admin">
     <div class="segctl adm-tabs" role="tablist">${TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?'on':''}" data-act="admTab" data-t="${k}">${l}</button>`).join('')}</div>
     <div data-key="adm-${tab}">${body}</div>
+  </div>`;
+}
+/** Admin → Om appen: hvordan appen er bygget, hvem som har laget den, og krav før bruk. Statisk innhold, i stikkordsform. */
+function omCard(){
+  const facts = rows => `<dl class="om-facts">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+  const sec = (ic,t,rows) => `<div class="card pad om-sec"><h3><span class="om-ic" aria-hidden="true">${ic}</span>${t}</h3>${facts(rows)}</div>`;
+  const krav = ['Gjennomgå kildekoden','Test i eget testmiljø med testdata','ROS-analyse, og DPIA ved behov','HTTPS og <code>COOKIE_SECURE=1</code>','Begrens nettverkstilgang (VPN, brannmur, <code>ALLOW_IPS</code>)','Krypteringsnøkkel <code>DATA_KEY</code>, lagret atskilt','Kryptert disk og testet sikkerhetskopi','Én konto per person','Slett data når migreringen er ferdig'];
+  return `<div class="om">
+    <div class="card pad om-hero">
+      <h2>EPJ-migrering</h2>
+      <p class="sub">Fordeler, følger opp og kvitterer ut den manuelle migreringen fra gammelt til nytt EPJ.</p>
+      <div class="om-chips">
+        <span class="om-chip"><span class="k">Utviklet av</span>Frode Røste</span>
+        <a class="om-chip" href="https://github.com/frode81/epjmigrering" target="_blank" rel="noopener noreferrer"><span class="k">Kildekode</span>GitHub ↗</a>
+        <span class="om-chip"><span class="k">Demo</span>Cloudflare Workers</span>
+      </div>
+    </div>
+    <div class="om-warn" role="note">
+      <div class="om-warn-h"><span class="om-ic" aria-hidden="true">${ICN.shield}</span><div><b>Kun for kommunens interne nett</b><span>Kommunens IKT må gjennomgå, teste og sikre løsningen før den tas i bruk.</span></div></div>
+      <ul class="om-krav">${krav.map(k=>`<li><span class="om-ck" aria-hidden="true">${IC.check}</span><span>${k}</span></li>`).join('')}</ul>
+    </div>
+    <div class="om-grid">
+      ${sec(IC.dash,'Oppbygging',[['Server','Node.js 22 og Hono'],['Drift','Docker på kommunens interne server'],['Nettside','Egen kode, ingen eksterne skript'],['Live','Oppdateres hos alle samtidig']])}
+      ${sec(ICN.key,'Lagring',[['Database','SQLite, én fil på serveren'],['Innhold','EPJ-ID, avdeling, status, notater, logg'],['Aldri','Navn, fødselsnummer, diagnoser']])}
+      ${sec(ICN.shield,'Sikkerhet',[['Passord','scrypt-hash, begrensning av forsøk'],['Notater','Kryptert med AES-256-GCM'],['Tilgang','Roller sjekkes på serveren'],['Sporing','Alle endringer logges']])}
+      ${sec(IC.download,'Sikkerhetskopi',[['Hvordan','Admin → Eksport, eller <code>sqlite3 db.sqlite ".backup kopi.sqlite"</code>'],['Viktig','Ikke kopier .sqlite-fila mens appen kjører. Bruk metodene over, ellers kan kopien bli ødelagt.'],['Hvor ofte','Minst daglig, lagret kryptert og atskilt fra serveren'],['Nøkkel','Notatene i kopien kan bare leses med samme <code>DATA_KEY</code>'],['Test','Gjenopprett jevnlig i testmiljøet']])}
+    </div>
+    <p class="om-foot"><b>Demoen</b> kjører på Cloudflare og er bare for visning og testing. Ikke legg inn ekte data der. · Det nye EPJ-systemet er alltid fasit. · Tredjepartskode: hono og qrcode-generator (MIT), jsQR og SheetJS (Apache-2.0).</p>
   </div>`;
 }
 function downloadSample(){

@@ -24,6 +24,6 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
-    "wrangler": "^4.162.0"
+    "wrangler": "^4.173.1"
   }
 }

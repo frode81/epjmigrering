@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
-import { LoginLimiter } from '../server/auth.js';
+import { LoginLimiter, ipScope } from '../server/auth.js';
 import { startApp } from './helpers.js';
 
 let t, base;
@@ -142,26 +142,53 @@ test('passordbytte: live-forbindelsen fra den andre økten avsluttes med logout'
   } finally { ac.abort(); }
 });
 
-test('innloggingsbegrensningen: når tabellen er full, avvises nye nøkler, men kjente telles videre', async (ctx) => {
+test('innloggingsbegrensningen: når tabellen er full, lages ingen nye rader per brukernavn, men innlogging stenges ikke', async (ctx) => {
   const db = openDb(':memory:');
   ctx.mock.method(Math, 'random', () => 0); // opprydding og flagg oppdateres ved hvert kall i denne testen
-  const lim = new LoginLimiter(db, 10, 15 * 60e3, 2);
-  assert.equal(await lim.take('10.0.0.1', 'a'), true);
-  assert.equal(await lim.take('10.0.0.1', 'b'), true); // tabellen er nå full (2 rader)
-  assert.equal(await lim.take('10.0.0.1', 'c'), false); // ny nøkkel: fail closed
-  assert.equal((await db.get('SELECT COUNT(*) n FROM rate_limits')).n, 2); // den nye nøkkelen ble ikke lagt til
+  const lim = new LoginLimiter(db, 10, 15 * 60e3, 3);
+  assert.equal(await lim.take('10.0.0.1', 'a'), true); // rad for IP + rad for a
+  assert.equal(await lim.take('10.0.0.1', 'b'), true); // + rad for b: tabellen er nå full (3 rader)
+  assert.equal(lim.full, true);
+  assert.equal(await lim.take('10.0.0.1', 'c'), true); // ny nøkkel: slippes gjennom, men får ingen egen rad
+  assert.equal((await db.get('SELECT COUNT(*) n FROM rate_limits')).n, 3);
+  assert.equal(await lim.take('10.0.0.9', 'kari'), true); // en annen avsender stenges ikke ute (bare IP-raden legges til)
+  assert.equal((await db.get('SELECT COUNT(*) n FROM rate_limits')).n, 4);
   assert.equal(await lim.take('10.0.0.1', 'a'), true); // kjent nøkkel teller videre
   db.close();
 });
 
-test('innloggingsbegrensningen: full tabell med utløpte rader rydder opp, og nye nøkler slipper inn', async () => {
+test('innloggingsbegrensningen: full tabell med utløpte rader rydder opp, og nye nøkler telles igjen', async () => {
   const db = openDb(':memory:');
-  const lim = new LoginLimiter(db, 10, 15 * 60e3, 2);
-  // To utløpte rader fyller tabellen, og flagget er satt fra en tidligere opprydding
+  const lim = new LoginLimiter(db, 10, 15 * 60e3, 3);
+  // To utløpte rader fyller tabellen sammen med IP-raden, og flagget er satt fra en tidligere opprydding
   await db.run('INSERT INTO rate_limits(key, n, until) VALUES (?, 5, ?), (?, 5, ?)', ['gammel1', 1, 'gammel2', 1]);
   lim.full = true;
-  assert.equal(await lim.take('10.0.0.2', 'ny'), true); // ryddes først, så tillates
+  assert.equal(await lim.take('10.0.0.2', 'ny'), true); // ryddes først, så telles nøkkelen
   assert.equal(lim.full, false);
-  assert.equal((await db.get('SELECT COUNT(*) n FROM rate_limits')).n, 1);
+  assert.equal((await db.get('SELECT COUNT(*) n FROM rate_limits')).n, 2); // IP-raden og raden for «ny»
+  db.close();
+});
+
+test('innloggingsbegrensningen: grense per IP uansett brukernavn, og vellykkede forsøk teller ikke', async () => {
+  const db = openDb(':memory:');
+  const lim = new LoginLimiter(db, 10, 15 * 60e3, 20000, 5);
+  for (let i = 0; i < 5; i++) assert.equal(await lim.take('10.0.0.3', 'bruker' + i), true);
+  assert.equal(await lim.take('10.0.0.3', 'enda-en'), false); // 6. feil fra samme IP stoppes
+  assert.equal(await lim.take('10.0.0.4', 'bruker0'), true); // andre IP-er påvirkes ikke
+  // Vellykkede forsøk trekkes fra: en avsender som lykkes hver gang, når aldri grensen
+  for (let i = 0; i < 20; i++) { assert.equal(await lim.take('10.0.0.5', 'ok'), true); await lim.ok('10.0.0.5', 'ok'); }
+  db.close();
+});
+
+test('innloggingsbegrensningen: IPv6 telles per /64', async () => {
+  assert.equal(ipScope('2001:db8:1:2:aaaa::1'), '2001:db8:1:2::/64');
+  assert.equal(ipScope('2001:db8:1:2:bbbb:cccc:dddd:eeee'), '2001:db8:1:2::/64');
+  assert.equal(ipScope('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(ipScope('::1'), '0:0:0:0::/64');
+  assert.equal(ipScope('10.0.0.1'), '10.0.0.1');
+  const db = openDb(':memory:');
+  const lim = new LoginLimiter(db, 10, 15 * 60e3, 20000, 3);
+  for (let i = 1; i <= 3; i++) assert.equal(await lim.take(`2001:db8:1:2::${i}`, 'x' + i), true);
+  assert.equal(await lim.take('2001:db8:1:2::99', 'y'), false); // ny adresse i samme /64 hjelper ikke
   db.close();
 });

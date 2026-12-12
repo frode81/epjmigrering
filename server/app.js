@@ -27,11 +27,12 @@ const CHECK_ID = /^[\w-]{1,40}$/; // gyldig ID for et sjekkpunkt
 function parseSjekk(r) {
   try { return JSON.parse(r.sjekk || '{}'); } catch { return {}; }
 }
-/** Slå sammen innsendte avkrysninger med base. Bare gyldige sjekkpunkt-ID-er tas med, og verdiene blir true/false. */
-function cleanSjekk(input, base) {
+/** Slå sammen innsendte avkrysninger med base. Bare punkter som finnes i sjekklisten tas med, og verdiene blir true/false. */
+function cleanSjekk(input, base, items) {
   const sjekk = { ...base };
+  const known = new Set(items.map((i) => i.id));
   if (input && typeof input === 'object') {
-    for (const [k, v] of Object.entries(input)) if (CHECK_ID.test(k)) sjekk[k] = !!v;
+    for (const [k, v] of Object.entries(input)) if (known.has(k)) sjekk[k] = !!v;
   }
   return sjekk;
 }
@@ -45,7 +46,7 @@ function parseSjekkAv(r) {
  * punktet etter. Ukjent person (avkrysning fra før sjekk_av fantes) regnes som en annen. Kaster 400 ved brudd.
  */
 function applySjekk(input, before, beforeBy, items, uid) {
-  const sjekk = cleanSjekk(input, before);
+  const sjekk = cleanSjekk(input, before, items);
   const av = { ...beforeBy };
   const changed = new Set(Object.keys(sjekk).filter((k) => !!before[k] !== sjekk[k]));
   for (const k of changed) { if (sjekk[k]) av[k] = uid; else delete av[k]; }
@@ -121,6 +122,7 @@ export async function createApp(db, opts = {}) {
     return {
       id: r.id, epjId: r.epj_id, avd: r.avd_id, status: r.status, sjekk: parseSjekk(r), sjekkAv: parseSjekkAv(r), notat: vault.dec(r.notat),
       claimBy: r.claim_by, claimUntil: r.claim_until, doneBy: r.done_by, doneAt: r.done_at, rad: r.rad,
+      v: r.updated_at, // versjon: øker ved hver endring, så klienten kan se bort fra live-meldinger som kommer i feil rekkefølge
     };
   }
   const getRow = (id) => db.get('SELECT * FROM brukere WHERE id = ?', [id]);
@@ -218,13 +220,16 @@ export async function createApp(db, opts = {}) {
   app.post('/api/login', async (c) => {
     const { username, password } = bodyOf(c);
     const ip = ipOf(c);
-    if (!(await limiter.take(ip, username))) throw tooMany();
-    const u = typeof username === 'string' ? await db.get('SELECT * FROM users WHERE username = ?', [username.trim()]) : null;
+    // Samme normaliserte brukernavn brukes både i begrensningen og i oppslaget. Ellers kunne « admin», «admin » osv.
+    // gitt hver sin teller for samme konto. Oppslaget er uansett uavhengig av store/små bokstaver (COLLATE NOCASE).
+    const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
+    if (!(await limiter.take(ip, uname))) throw tooMany();
+    const u = uname ? await db.get('SELECT * FROM users WHERE username = ?', [uname]) : null;
     const ok = u ? await verifyPassword(String(password || ''), u.pw) : (await hashPassword('dummy-timing'), false);
     if (!ok || !u.active) {
       throw new HttpError(401, u && ok && !u.active ? 'Kontoen er deaktivert.' : 'Feil brukernavn eller passord.', 'bad_login');
     }
-    await limiter.ok(ip, username);
+    await limiter.ok(ip, uname);
     await startSession(c, u.id);
     return c.json({ user: publicUser(u) });
   });
@@ -380,7 +385,9 @@ export async function createApp(db, opts = {}) {
   async function mutateRow(id, fn) {
     for (let attempt = 0; attempt < 5; attempt++) {
       const r = await loadRow(id);
-      const now = Date.now();
+      // updated_at er radens versjon i compare-and-set. Den må alltid øke, også når to endringer kommer i samme millisekund,
+      // ellers kunne den andre overskrive avkrysninger eller notat fra den første uten å oppdage det.
+      const now = Math.max(Date.now(), (r.updated_at || 0) + 1);
       const m = await fn(r, now);
       const res = await db.run(
         `UPDATE brukere SET ${m.set} WHERE id = ? AND status = ? AND claim_by IS ? AND claim_until = ? AND updated_at = ?`,
@@ -393,7 +400,7 @@ export async function createApp(db, opts = {}) {
   // Bare reservasjoner som er eldre enn den som beholdes slippes (ved lik tid: lavere id). Hvis samme bruker henter to samtidig,
   // slipper dermed nøyaktig én av dem den andre, og brukeren sitter igjen med én reservasjon.
   async function releaseOthers(uid, keepId, now, keepUntil) {
-    const rows = await db.all(`UPDATE brukere SET claim_by = NULL, claim_until = 0, updated_at = ? WHERE claim_by = ? AND status = 'ny' AND claim_until > ? AND id <> ? AND (claim_until < ? OR (claim_until = ? AND id < ?)) RETURNING id`, [now, uid, now, keepId, keepUntil, keepUntil, keepId]);
+    const rows = await db.all(`UPDATE brukere SET claim_by = NULL, claim_until = 0, updated_at = MAX(updated_at + 1, ?) WHERE claim_by = ? AND status = 'ny' AND claim_until > ? AND id <> ? AND (claim_until < ? OR (claim_until = ? AND id < ?)) RETURNING id`, [now, uid, now, keepId, keepUntil, keepUntil, keepId]);
     return rows.map((r) => r.id);
   }
   const rowJson = async (c, row) => { await pushRows([row.id]); return c.json({ bruker: rowOut(row) }); };
@@ -413,7 +420,7 @@ export async function createApp(db, opts = {}) {
     // En annen som tar samme rad samtidig finner at den ikke lenger er «delvis», og får neste (eller ingen).
     if (body.status === 'delvis') {
       const [pick] = await db.all(
-        `UPDATE brukere SET status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, updated_at = ?
+        `UPDATE brukere SET status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, updated_at = MAX(updated_at + 1, ?)
          WHERE id = (SELECT id FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY done_at, rad LIMIT 1) AND status = 'delvis' RETURNING *`,
         [uid, now + CLAIM_MS, now, ...args, ...(exclude != null ? [exclude] : [])]);
       if (!pick) {
@@ -427,7 +434,7 @@ export async function createApp(db, opts = {}) {
     }
     // Velg og reserver første ledige i én setning, så to medarbeidere aldri får samme bruker.
     const [got] = await db.all(
-      `UPDATE brukere SET claim_by = ?, claim_until = ?, updated_at = ?
+      `UPDATE brukere SET claim_by = ?, claim_until = ?, updated_at = MAX(updated_at + 1, ?)
        WHERE id = (SELECT id FROM brukere WHERE status = 'ny' AND (claim_by IS NULL OR claim_until <= ?)${scope} ORDER BY rad LIMIT 1)
          AND status = 'ny' AND (claim_by IS NULL OR claim_until <= ?) RETURNING *`,
       [uid, now + CLAIM_MS, now, now, ...args, now]);
@@ -617,7 +624,6 @@ export async function createApp(db, opts = {}) {
     const existing = new Set((await db.all('SELECT epj_id FROM brukere')).map((r) => lcAscii(r.epj_id)));
     const avdKnown = new Set((await db.all('SELECT navn FROM avdelinger')).map((a) => a.navn));
     const total = existing.size;
-    let rad = (await db.get('SELECT COALESCE(MAX(rad), 0) m FROM brukere')).m;
     const now = Date.now();
     let inserted = 0, skipped = 0, empty = 0;
     const perAvd = {}, nyeAvd = [], rows = [];
@@ -629,14 +635,21 @@ export async function createApp(db, opts = {}) {
       const navn = String(x?.avd ?? '').trim().slice(0, 150) || 'Uten avdeling';
       if (!avdKnown.has(navn)) { avdKnown.add(navn); nyeAvd.push(navn); }
       existing.add(lcAscii(id));
-      rows.push([id, navn, ++rad]);
-      inserted++; perAvd[navn] = (perAvd[navn] || 0) + 1;
+      rows.push([id, navn]);
+      inserted++;
     }
+    // Radnummeret (rekkefølgen i køen) beregnes i selve setningen. Hver batch er atomisk, så to samtidige importer
+    // får aldri samme radnummer. Antallet telles fra det som faktisk ble lagt inn: en ID som en samtidig import
+    // rakk å legge inn først, regnes som hoppet over.
     const stmts = [
       ...nyeAvd.map((n) => ['INSERT OR IGNORE INTO avdelinger(navn) VALUES (?)', [n]]),
-      ...rows.map(([id, navn, r]) => ["INSERT OR IGNORE INTO brukere(epj_id, avd_id, status, rad, import_at, updated_at) VALUES (?, (SELECT id FROM avdelinger WHERE navn = ?), 'ny', ?, ?, ?)", [id, navn, r, now, now]]),
+      ...rows.map(([id, navn]) => ["INSERT OR IGNORE INTO brukere(epj_id, avd_id, status, rad, import_at, updated_at) VALUES (?, (SELECT id FROM avdelinger WHERE navn = ?), 'ny', (SELECT COALESCE(MAX(rad), 0) + 1 FROM brukere), ?, ?)", [id, navn, now, now]]),
     ];
-    await batchChunked(db, stmts);
+    const res = await batchChunked(db, stmts);
+    rows.forEach(([, navn], i) => {
+      if (res[nyeAvd.length + i].changes) perAvd[navn] = (perAvd[navn] || 0) + 1;
+      else { inserted--; skipped++; }
+    });
     await logEvent(c.get('user').id, null, 'import', { inserted, skipped });
     await hub.broadcast({ t: 'reload' });
     return c.json({ inserted, skipped, empty, perAvd, nyeAvd });
@@ -765,7 +778,7 @@ export async function createApp(db, opts = {}) {
       after.push(['DELETE FROM login_tokens WHERE user_id = ?', [id]]); // ubrukte innloggingslenker dør sammen med sesjonene
     }
     // slipp reservasjoner kontoen holder
-    if (upd.active === 0) after.push([`UPDATE brukere SET claim_by = NULL, claim_until = 0, updated_at = ? WHERE claim_by = ? AND status = 'ny'`, [Date.now(), id]]);
+    if (upd.active === 0) after.push([`UPDATE brukere SET claim_by = NULL, claim_until = 0, updated_at = MAX(updated_at + 1, ?) WHERE claim_by = ? AND status = 'ny'`, [Date.now(), id]]);
     if (after.length) await db.batch(after);
     await logEvent(me.id, null, 'konto endret', { id, felt: keys.filter((k) => k !== 'pw').concat(upd.pw ? ['passord'] : []) });
     if (upd.active === 0) await hub.kick(id);

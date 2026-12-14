@@ -117,7 +117,11 @@ export class LoginLimiter {
   async take(ip, user) {
     const now = Date.now();
     // Grensen per IP gjelder alltid. Den gir én rad per avsender, så den kan ikke brukes til å fylle tabellen.
-    if ((await this.#bump(this.ipKey(ip), now)) > this.ipMax) return false;
+    // Et forsøk som avvises, telles ikke: det koster ingen passordsjekk, og ellers ville avviste forsøk holdt telleren oppe
+    // til perioden var ute. Da kunne en topp med mange innlogginger samtidig fra én IP (NAT) stenge alle ute i 15 minutter.
+    const ipKey = this.ipKey(ip);
+    const undo = () => this.db.run('UPDATE rate_limits SET n = n - 1 WHERE key = ? AND n > 0', [ipKey]).then(() => false);
+    if ((await this.#bump(ipKey, now)) > this.ipMax) return undo();
     const key = this.key(ip, user);
     if (this.full && !(await this.db.get('SELECT 1 FROM rate_limits WHERE key = ?', [key]))) {
       // Tabellen har et tak, så en angriper med tilfeldige brukernavn ikke kan vokse den i det uendelige. Når den er full,
@@ -128,7 +132,7 @@ export class LoginLimiter {
     }
     const n = await this.#bump(key, now);
     if (Math.random() < 0.02) await this.#cleanup(now);
-    return n <= this.max;
+    return n <= this.max || undo();
   }
   async ok(ip, user) {
     await this.db.batch([

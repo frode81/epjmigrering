@@ -353,7 +353,7 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), med grafer for fremdrift, behandlet per dag og tid per
   avdeling, og antall «Ikke aktuelt» per sjekkpunkt (vises når noe er markert). Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.
   Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
-- **Om appen:** **Admin → Om appen** viser kort hvordan appen er bygget, hvem som har utviklet den, lenke til kildekoden, lisens (MIT)
+- **Om appen:** **Admin → Om appen** viser kort hvordan appen er bygget, hvem som har utviklet den, lenke til kildekoden, lisens (EUPL-1.2)
   og hva kommunens IKT må gjøre før appen tas i bruk (gjennomgang av koden, testing, ROS-analyse, HTTPS og nettverkstilgang).
 
 ## Roller
@@ -600,4 +600,7 @@ test/
 
 ## Lisens
 
-MIT. Se [LICENSE](LICENSE). Andre kommuner og virksomheter kan fritt bruke, endre og dele koden, så lenge lisensteksten følger med.
+Copyright © 2026 Frode Røste. Lisensiert under [EUPL-1.2](LICENSE), EUs lisens for åpen kildekode i offentlig sektor. Lisensteksten finnes på alle EU-språk hos [EU-kommisjonen](https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12).
+
+- Kommuner og andre kan fritt bruke, endre og dele koden.
+- Den som deler en endret versjon, eller tilbyr den som tjeneste over nett, må dele kildekoden for endringene under samme lisens.

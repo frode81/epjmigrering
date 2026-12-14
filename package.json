@@ -2,7 +2,7 @@
   "name": "epj-migrering",
   "private": true,
   "version": "1.0.0",
-  "license": "MIT",
+  "license": "EUPL-1.2",
   "description": "Verktøy for manuell migrering av brukere fra gammel til ny EPJ – kjører i Docker (SQLite) eller på Cloudflare Workers (D1)",
   "type": "module",
   "engines": {

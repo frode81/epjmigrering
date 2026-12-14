@@ -12,6 +12,7 @@
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
     "create-admin": "node --disable-warning=ExperimentalWarning server/cli.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "lasttest": "node --disable-warning=ExperimentalWarning scripts/lasttest.js",
     "build": "node scripts/build-assets.js",
     "cf:dev": "wrangler d1 migrations apply DB --local && wrangler dev",
     "cf:deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote",

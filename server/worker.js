@@ -66,6 +66,7 @@ const getApp = (env) => {
       dataKey: env.DATA_KEY,
       secureCookie: env.COOKIE_SECURE !== '0',
       allowIps: env.ALLOW_IPS,
+      loginIpMax: env.LOGIN_IP_MAX,
       tz: env.TZ || 'Europe/Oslo',
     });
   }

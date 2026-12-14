@@ -128,7 +128,7 @@ erDiagram
 
 | Tabell | Innhold |
 |---|---|
-| `brukere` | Én rad per bruker som skal migreres. `status` er `ny`, `ferdig`, `delvis` eller `avvik`. `sjekk` og `sjekk_av` er JSON med avkrysninger og hvem som kvitterte hvert punkt. `claim_at`/`claim_until` er reservasjonen, og `tid_ms` er samlet behandlingstid |
+| `brukere` | Én rad per bruker som skal migreres. `status` er `ny`, `ferdig`, `delvis` eller `avvik`. `sjekk` og `sjekk_av` er JSON med avkrysninger (`true`, `false` eller `"na"` = ikke aktuelt) og hvem som kvitterte hvert punkt. `claim_at`/`claim_until` er reservasjonen, og `tid_ms` er samlet behandlingstid |
 | `users` | Kontoer med rolle. `must_change` = 1 betyr at startpassordet må byttes ved neste innlogging |
 | `logg` | Alle handlinger, med EPJ-ID lagret direkte så historikken overlever «Slett alle». Slettes aldri |
 | `settings` | Oppsett som nøkkel/JSON-verdi, f.eks. migreringsnavn, sjekkliste og instruksjoner per punkt |
@@ -333,6 +333,10 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 - **Tidsbruk:** tiden fra en bruker reserveres til den markeres ferdig eller avvik lagres (øktene legges sammen hvis
   brukeren behandles flere ganger). Snitt vises totalt og per avdeling i oversikten og i rapporten, og som
   `behandlingstid_min` i CSV-eksporten.
+- **Ikke aktuelt:** et sjekkpunkt som ikke gjelder brukeren (f.eks. ingen legemidler), markeres med ⊘-knappen ved
+  punktet. Det vises gråtonet og overstreket med merket «Ikke aktuelt · navn», og teller som kvittert for **Ferdig**.
+  Angres med samme knapp, et trykk på punktet eller «Angre» i meldingen. To-person-regelen gjelder ikke når ett av de to
+  punktene er ikke aktuelt. Lagres som `"na"` i `sjekk` (ingen databaseendring) og logges som «markert ikke aktuelt».
 - **Notat og avvik:** markeres en bruker med notat som «Ferdig», spør appen om notatet gjelder et avvik. «Ferdig, ikke
   avvik» logges.
 - **Instruksjoner per sjekkpunkt:** under **Admin → Oppsett** kan hvert punkt få en instruksjonstekst og opptil fire bilder
@@ -343,11 +347,11 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   og valgfritt tidspunkt da den skjules av seg selv. Hver medarbeider kan lukke en kunngjøring i sin nettleser; endres
   den, vises den igjen. Ren tekst (ingen HTML), maks 500 tegn. Vises ikke på infoskjermene. Endringer logges.
 - **Manuell migreringsliste (koordinator):** **Admin → Eksport** laster ned hele lista som Excel (oversikt, alle brukere
-  og ett ark per avdeling) eller CSV: status, hvem, hvert sjekkpunkt (✓ med navn, eller ☐), hva som mangler, notat/avvik
+  og ett ark per avdeling) eller CSV: status, hvem, hvert sjekkpunkt (✓ med navn, «Ikke aktuelt» med navn, eller ☐), hva som mangler, notat/avvik
   og tomme kolonner for manuelt utført av og dato. Det som gjenstår står først. Brukes som reserve hvis systemet faller ut.
 - **Rapport (koordinator):** **Admin → Rapport** viser status per avdeling og totalt: migrert, avvik, delvis, gjenstår,
   hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), med grafer for fremdrift, behandlet per dag og tid per
-  avdeling. Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.
+  avdeling, og antall «Ikke aktuelt» per sjekkpunkt (vises når noe er markert). Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.
   Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
 - **Om appen:** **Admin → Om appen** viser kort hvordan appen er bygget, hvem som har utviklet den, lenke til kildekoden
   og hva kommunens IKT må gjøre før appen tas i bruk (gjennomgang av koden, testing, ROS-analyse, HTTPS og nettverkstilgang).
@@ -562,4 +566,5 @@ test/
   kunngjoringer.test.js   kunngjøringer: tilgang, validering, utløp, live-oppdatering
   migreringsliste.test.js manuell migreringsliste (JSON og CSV)
   utlopt.test.js          utløpt reservasjon
+  ikke-aktuelt.test.js    «Ikke aktuelt» på sjekkpunkt: ferdigstilling, to-person-regelen, angre, rapport og lister
 ```

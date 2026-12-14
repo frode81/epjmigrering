@@ -38,12 +38,15 @@ const CHECK_ID = /^[\w-]{1,40}$/; // gyldig ID for et sjekkpunkt
 function parseSjekk(r) {
   try { return JSON.parse(r.sjekk || '{}'); } catch { return {}; }
 }
-/** Slå sammen innsendte avkrysninger med base. Bare punkter som finnes i sjekklisten tas med, og verdiene blir true/false. */
+/** Verdien til ett sjekkpunkt: true (kvittert), false (åpent) eller 'na' (ikke aktuelt for denne brukeren). */
+const NA = 'na';
+const ckVal = (v) => (v === NA ? NA : !!v);
+/** Slå sammen innsendte avkrysninger med base. Bare punkter som finnes i sjekklisten tas med, og verdiene blir true/false/'na'. */
 function cleanSjekk(input, base, items) {
   const sjekk = { ...base };
   const known = new Set(items.map((i) => i.id));
   if (input && typeof input === 'object') {
-    for (const [k, v] of Object.entries(input)) if (known.has(k)) sjekk[k] = !!v;
+    for (const [k, v] of Object.entries(input)) if (known.has(k)) sjekk[k] = ckVal(v);
   }
   return sjekk;
 }
@@ -55,18 +58,20 @@ function parseSjekkAv(r) {
  * Som cleanSjekk, men holder også rede på hvem som kvitterte hva. Et punkt med `annen: true` må kvitteres av en annen
  * enn den som kvitterte punktet rett før det i listen (som da må være kvittert). Fjernes det forrige punktet, nullstilles
  * punktet etter. Ukjent person (avkrysning fra før sjekk_av fantes) regnes som en annen. Kaster 400 ved brudd.
+ * «Ikke aktuelt» regnes som kvittert (av den som markerte det). Er et av de to punktene ikke aktuelt, er det ingenting
+ * å kontrollere, og to-person-regelen gjelder ikke.
  */
 function applySjekk(input, before, beforeBy, items, uid) {
   const sjekk = cleanSjekk(input, before, items);
   const av = { ...beforeBy };
-  const changed = new Set(Object.keys(sjekk).filter((k) => !!before[k] !== sjekk[k]));
+  const changed = new Set(Object.keys(sjekk).filter((k) => ckVal(before[k]) !== sjekk[k]));
   for (const k of changed) { if (sjekk[k]) av[k] = uid; else delete av[k]; }
   items.forEach((it, i) => {
-    if (!it.annen || i === 0 || !sjekk[it.id]) return;
+    if (!it.annen || i === 0 || !sjekk[it.id] || sjekk[it.id] === NA) return;
     const p = items[i - 1];
     if (changed.has(it.id)) {
       if (!sjekk[p.id]) throw bad(`«${p.tekst}» må kvitteres først, av en annen person enn deg.`);
-      if (av[p.id] === uid) throw bad(`«${it.tekst}» må kvitteres av en annen enn den som kvitterte «${p.tekst}».`);
+      if (sjekk[p.id] !== NA && av[p.id] === uid) throw bad(`«${it.tekst}» må kvitteres av en annen enn den som kvitterte «${p.tekst}».`);
     } else if (changed.has(p.id) && !sjekk[p.id]) { sjekk[it.id] = false; delete av[it.id]; } // bare når forrige punkt akkurat ble fjernet
   });
   return { sjekk, av };
@@ -509,7 +514,7 @@ export async function createApp(db, opts = {}) {
         args: [JSON.stringify(sjekk), JSON.stringify(av), notat, ext.by, ext.until, ext.at, now],
         // Revisjonslogg: hvem endret hva. Notatets innhold logges ikke her, bare at det ble endret.
         after: async () => {
-          for (const k of Object.keys(sjekk)) if (!!before[k] !== sjekk[k]) await logEvent(uid, r.id, 'sjekkliste endret', { punkt: k, på: sjekk[k] });
+          for (const k of Object.keys(sjekk)) if (ckVal(before[k]) !== sjekk[k]) await logEvent(uid, r.id, 'sjekkliste endret', { punkt: k, på: sjekk[k] });
           if (typeof body.notat === 'string' && vault.dec(r.notat) !== body.notat.slice(0, 5000)) {
             // Notatet lagres mens man skriver. Slå sammen rask etterfølgende endringer fra samme person til én linje.
             const last = await db.get('SELECT id, user_id, handling, at FROM logg WHERE bruker_id = ? ORDER BY id DESC LIMIT 1', [r.id]);
@@ -537,7 +542,8 @@ export async function createApp(db, opts = {}) {
       // Felt som ikke sendes beholdes. Avkrysninger slås sammen med de eksisterende.
       const { sjekk, av } = applySjekk(body.sjekk, parseSjekk(r), parseSjekkAv(r), items, uid);
       // «Ferdig» krever at alle punkter er kvittert. Det som ikke kan fylles ut nå, markeres «Delvis ferdig».
-      if (status === 'ferdig' && !items.every((i) => sjekk[i.id])) throw bad('Alle punkter må være kvittert for å markere som ferdig. Bruk «Delvis ferdig» hvis noe ikke kan fylles ut nå.');
+      // «Ikke aktuelt» teller som kvittert.
+      if (status === 'ferdig' && !items.every((i) => sjekk[i.id])) throw bad('Alle punkter må være kvittert eller markert «Ikke aktuelt» for å markere som ferdig. Bruk «Delvis ferdig» hvis noe ikke kan fylles ut nå.');
       const notatFinal = typeof body.notat === 'string' ? vault.enc(notat) : r.notat;
       // Behandlingstid: denne økten (fra reservasjonen startet) legges til tidligere økter. Ukjent start gir ingen ny tid.
       const tid = r.claim_at > 0 ? (r.tid_ms || 0) + Math.max(0, now - r.claim_at) : r.tid_ms;
@@ -822,7 +828,7 @@ export async function createApp(db, opts = {}) {
       const o = rowOut(r);
       const s = o.status !== 'ny' ? o.status : (o.claimBy && o.claimUntil > now ? 'pagar' : 'ny');
       const who = s === 'ferdig' || s === 'avvik' || s === 'delvis' ? names[o.doneBy] : s === 'pagar' ? names[o.claimBy] : '';
-      lines.push([o.epjId, avd[o.avd]?.navn, lbl[s], who, fmtTime(o.doneAt), `${items.filter((i) => o.sjekk[i.id]).length}/${items.length}`, o.tid == null ? '' : Math.round(o.tid / 60000), (o.notat || '').replace(/\s+/g, ' ')].map(cell).join(';'));
+      lines.push([o.epjId, avd[o.avd]?.navn, lbl[s], who, fmtTime(o.doneAt), `${items.filter((i) => o.sjekk[i.id]).length}/${items.length}${items.some((i) => o.sjekk[i.id] === NA) ? ` (${items.filter((i) => o.sjekk[i.id] === NA).length} ikke aktuelt)` : ''}`, o.tid == null ? '' : Math.round(o.tid / 60000), (o.notat || '').replace(/\s+/g, ' ')].map(cell).join(';'));
     }
     await logEvent(c.get('user').id, null, 'status eksportert (CSV)', { antall: lines.length - 1 });
     return c.body('﻿' + lines.join('\r\n'), 200, {
@@ -847,7 +853,7 @@ export async function createApp(db, opts = {}) {
       return {
         epjId: o.epjId, avdeling: avd[o.avd]?.navn ?? '', statusKey: st, status: ST_LBL[st], hvem: hvem || '',
         tidspunkt: st === 'pagar' ? o.claimAt : o.doneAt || null, tidMin: o.tid == null ? null : Math.round(o.tid / 60000),
-        sjekk: items.map((i) => !!o.sjekk[i.id]),
+        sjekk: items.map((i) => ckVal(o.sjekk[i.id])), // true, false eller 'na' (ikke aktuelt)
         sjekkAv: items.map((i) => (o.sjekk[i.id] && o.sjekkAv[i.id] ? names[o.sjekkAv[i.id]] || '' : '')),
         mangler: items.map((i, n) => (o.sjekk[i.id] ? null : n + 1)).filter(Boolean),
         notat: o.notat || '', rad: o.rad,
@@ -869,7 +875,7 @@ export async function createApp(db, opts = {}) {
       'mangler_sjekkpunkt', 'notat_avvik', 'behandlingstid_min', 'manuelt_utfort_av', 'manuelt_dato'];
     const lines = [head.map(cell).join(';')];
     for (const r of l.rader) {
-      lines.push([r.epjId, r.avdeling, r.status, r.hvem, t(r.tidspunkt), ...r.sjekk.map((v, i) => (v ? `✓${r.sjekkAv[i] ? ' ' + r.sjekkAv[i] : ''}` : '')),
+      lines.push([r.epjId, r.avdeling, r.status, r.hvem, t(r.tidspunkt), ...r.sjekk.map((v, i) => (v ? `${v === NA ? 'Ikke aktuelt' : '✓'}${r.sjekkAv[i] ? ' ' + r.sjekkAv[i] : ''}` : '')),
         r.mangler.join(', '), r.notat.replace(/\s+/g, ' '), r.tidMin ?? '', '', ''].map(cell).join(';'));
     }
     await logEvent(c.get('user').id, null, 'migreringsliste lastet ned', { format: 'CSV', antall: l.rader.length });
@@ -885,7 +891,7 @@ export async function createApp(db, opts = {}) {
     const now = Date.now();
     const [cfg, avd, rows, delt, deltAlle] = await Promise.all([
       config(), avdMap(),
-      db.all('SELECT avd_id, status, claim_by, claim_until, done_by, done_at, tid_ms FROM brukere'),
+      db.all('SELECT avd_id, status, claim_by, claim_until, done_by, done_at, tid_ms, sjekk FROM brukere'),
       db.all('SELECT DISTINCT b.avd_id, l.user_id FROM logg l JOIN brukere b ON b.epj_id = l.epj_id WHERE l.user_id IS NOT NULL'),
       db.all('SELECT DISTINCT user_id FROM logg WHERE epj_id IS NOT NULL AND user_id IS NOT NULL'),
     ]);
@@ -921,7 +927,13 @@ export async function createApp(db, opts = {}) {
       d[r.status]++; perDag.set(k, d);
     }
     const dager = [...perDag.values()].sort((a, b) => a.dag.localeCompare(b.dag));
-    return { generert: now, tittel: cfg.tittel, tz, total: summary(rows, deltAlle.length), avdelinger, dager };
+    // Per sjekkpunkt: hvor mange brukere som har punktet kvittert og hvor mange der det er markert «Ikke aktuelt».
+    const sjekkpunkter = cfg.sjekkliste.map((i, n) => ({ nr: n + 1, tekst: i.tekst, kvittert: 0, ikkeAktuelt: 0 }));
+    for (const r of rows) {
+      const sj = parseSjekk(r);
+      cfg.sjekkliste.forEach((i, n) => { if (sj[i.id] === NA) sjekkpunkter[n].ikkeAktuelt++; else if (sj[i.id]) sjekkpunkter[n].kvittert++; });
+    }
+    return { generert: now, tittel: cfg.tittel, tz, total: summary(rows, deltAlle.length), avdelinger, dager, sjekkpunkter };
   }
   app.get('/api/rapport', auth, admin, async (c) => c.json(await rapport()));
   app.get('/api/rapport.csv', auth, admin, notCrossSite, async (c) => {

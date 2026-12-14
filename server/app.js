@@ -83,6 +83,17 @@ function withHeaders(res, headers) {
   try { return apply(res); } catch { return apply(new Response(res.body, res)); }
 }
 
+/**
+ * LOGIN_IP_MAX: hvor mange innloggingsforsøk én IP-adresse kan ha på 15 minutter, uansett brukernavn (standard 100).
+ * Øk den når mange medarbeidere deler én IP mot appen (NAT eller proxy i kommunenettet). Ugyldig verdi stopper oppstart.
+ */
+export function parseIpMax(v) {
+  if (v == null || String(v).trim() === '') return 100;
+  const n = Number(String(v).trim());
+  if (!Number.isInteger(n) || n < 10 || n > 100000) throw new Error('LOGIN_IP_MAX må være et heltall mellom 10 og 100000.');
+  return n;
+}
+
 export async function createApp(db, opts = {}) {
   const hub = opts.hub;
   if (!hub) throw new Error('createApp krever et hub-objekt for live-oppdateringer.');
@@ -91,7 +102,7 @@ export async function createApp(db, opts = {}) {
   const tz = opts.tz || 'Europe/Oslo';
   // Ugyldig verdi stopper oppstarten. Global IP-begrensning settes på serveren, ikke i appen, så en feil ikke kan låse alle ute for godt.
   const allowIps = parseAllow(opts.allowIps ?? '').join(',');
-  const limiter = new LoginLimiter(db);
+  const limiter = new LoginLimiter(db, undefined, undefined, undefined, parseIpMax(opts.loginIpMax));
   // Notater og loggdetaljer krypteres i databasen når DATA_KEY er satt. Feil/manglende nøkkel stopper oppstart.
   const vault = await openVault(db, parseKey(opts.dataKey));
   const app = new Hono();

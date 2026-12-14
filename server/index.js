@@ -27,6 +27,7 @@ try {
     secureCookie: process.env.COOKIE_SECURE === '1',
     trustProxy: process.env.TRUST_PROXY,
     allowIps: process.env.ALLOW_IPS,
+    loginIpMax: process.env.LOGIN_IP_MAX,
     tz: process.env.TZ || 'Europe/Oslo',
   });
 } catch (e) { console.error('Kan ikke starte: ' + e.message); process.exit(1); }

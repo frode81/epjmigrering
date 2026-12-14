@@ -707,3 +707,22 @@ a.om-chip:hover{background:var(--accent-soft)}
 .om-facts dd{margin:0}
 .om-foot{margin:0;font-size:13px;color:var(--ink-3);line-height:1.6}
 .om code{font-size:.92em}
+/* kunngjøringer: banner øverst på migreringssiden, og listen under Admin → Kunngjøringer */
+.kunngj{display:grid;gap:8px;margin:0 0 14px}
+.kunngj-i{display:flex;gap:10px;align-items:flex-start;padding:10px 8px 10px 14px;border-radius:var(--r);font-size:14px;line-height:1.45;border:1px solid transparent;animation:bgIn .2s ease}
+.kunngj-i.info{background:var(--accent-soft);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+.kunngj-i.info>svg{color:var(--accent);margin-top:2px}
+.kunngj-i.viktig{background:var(--warn-soft);color:var(--warn-ink);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+.kunngj-i.viktig>svg{margin-top:2px}
+.kunngj-i .grow{flex:1;min-width:0}
+.kunngj-k{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.8}
+.kunngj-t{white-space:pre-line;overflow-wrap:anywhere}
+.kunngj-i .iconbtn{width:32px;height:32px;background:none;border:none;color:inherit;margin:-4px 0}
+.kunngj-i .iconbtn svg{width:16px;height:16px}
+.kg-list{display:grid;gap:8px;margin:4px 0 8px}
+.kg-row{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r)}
+.kg-row .grow{flex:1;min-width:0}
+.kg-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+.kg-acts{display:flex;gap:6px;align-items:center;flex:none}
+.kg-acts .iconbtn{width:40px;height:40px}
+@media (max-width:600px){.kg-row{flex-direction:column}.kg-acts{align-self:flex-end}}

@@ -89,7 +89,7 @@ flowchart LR
 
 | Del | Fil | Ansvar |
 |---|---|---|
-| Kjerne | `server/app.js` | API-ruter, roller, reservasjon, tidsbruk, import av brukere og kontoer, rapport, migreringsliste, instruksjoner og bilder, eksport, sikkerhetskopi |
+| Kjerne | `server/app.js` | API-ruter, roller, reservasjon, tidsbruk, import av brukere og kontoer, rapport, migreringsliste, instruksjoner og bilder, kunngjøringer, eksport, sikkerhetskopi |
 | Innlogging | `server/auth.js` | Passord (scrypt), sesjoner, engangslenker, innloggingsbegrensning |
 | Kryptering | `server/vault.js` | Notater og loggdetaljer krypteres med AES-256-GCM (`DATA_KEY`) |
 | Database | `server/db.js` / `server/d1.js` | Samme grensesnitt mot SQLite og D1 |
@@ -99,8 +99,8 @@ flowchart LR
 | Excel | `vendor/xlsx-0.20.3.tgz` | SheetJS for import og eksport av Excel, lagret i repoet fordi den ikke publiseres på npm |
 | Tester | `test/*.test.js` | node:test mot en SQLite-database i minnet. Kjøres før hver commit (`.githooks/`) og i GitHub Actions |
 
-Datamodellen har ti tabeller. Hver bruker i importlisten får én rad i `brukere`, og hver handling
-skrives i `logg`. Resten er kontoer, innlogging, oppsett, skjermer og bilder:
+Datamodellen har elleve tabeller. Hver bruker i importlisten får én rad i `brukere`, og hver handling
+skrives i `logg`. Resten er kontoer, innlogging, oppsett, skjermer, bilder og kunngjøringer:
 
 ```mermaid
 erDiagram
@@ -111,6 +111,7 @@ erDiagram
     users ||--o{ sessions : "har"
     users ||--o{ login_tokens : "har"
     users ||--o{ bilder : "laster opp"
+    users ||--o{ kunngjoringer : "skriver"
 
     avdelinger { int id string navn }
     brukere { int id string epj_id int avd_id string status string sjekk string sjekk_av string notat int claim_by int claim_at int claim_until int tid_ms int done_by int done_at int rad int updated_at }
@@ -119,6 +120,7 @@ erDiagram
     sessions { string token int user_id int expires_at }
     login_tokens { string token int user_id int created_by int expires_at }
     bilder { string id string type string data int size int created_by }
+    kunngjoringer { int id string tekst string niva bool aktiv int til int created_by int updated_at }
     screens { int id string name string token string allow int last_seen }
     settings { string key string value }
     rate_limits { string key int n int until }
@@ -131,13 +133,14 @@ erDiagram
 | `logg` | Alle handlinger, med EPJ-ID lagret direkte så historikken overlever «Slett alle». Slettes aldri |
 | `settings` | Oppsett som nøkkel/JSON-verdi, f.eks. migreringsnavn, sjekkliste og instruksjoner per punkt |
 | `bilder` | Instruksjonsbilder (PNG, JPEG eller WebP, base64, maks 600 kB). Slettes når ingen punkter bruker dem |
+| `kunngjoringer` | Kunngjøringer som vises som banner på migreringssiden. `niva` er `info` eller `viktig`, `aktiv` slår den av/på, `til` er valgfritt utløp. Maks 50, 500 tegn |
 | `screens` | Infoskjermer med egen lenke og valgfri IP-liste |
 | `sessions`, `login_tokens` | Innloggingsøkter og engangslenker, lagret som SHA-256-hash |
 | `rate_limits` | Tellere for innloggingsforsøk per brukernavn og per IP |
 
 Migreringene i `migrations/` bygger skjemaet steg for steg: `0001` grunnskjema, `0002` indekser, `0003` status
 `delvis`, `0004` `sjekk_av`, `0005` tidsbruk (`claim_at`, `tid_ms`), `0006` `must_change`, `0007` indeks på
-`logg.user_id` og `0008` tabellen `bilder`. Hver fil kjøres bare én gang og føres i `schema_migrations`.
+`logg.user_id`, `0008` tabellen `bilder` og `0009` tabellen `kunngjoringer`. Hver fil kjøres bare én gang og føres i `schema_migrations`.
 
 Notater og loggdetaljer lagres kryptert. Sesjonstokener og engangslenker lagres bare som
 SHA-256-hash. Infoskjermer får bare anonymiserte data, uten EPJ-ID og notater.
@@ -335,6 +338,10 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 - **Instruksjoner per sjekkpunkt:** under **Admin → Oppsett** kan hvert punkt få en instruksjonstekst og opptil fire bilder
   (PNG, JPEG eller WebP; skaleres ned i nettleseren og lagres i databasen, maks 600 kB per bilde). Når man migrerer, vises
   et **i**-ikon ved punktet som åpner instruksjonen i en dialogboks. Bilder som ingen punkter bruker, slettes når oppsettet lagres.
+- **Kunngjøringer (koordinator):** **Admin → Kunngjøringer** legger inn korte meldinger som vises som banner øverst på
+  migreringssiden for alle innloggede, med en gang (live). Type *Info* (blå) eller *Viktig* (gul), av/på uten å slette,
+  og valgfritt tidspunkt da den skjules av seg selv. Hver medarbeider kan lukke en kunngjøring i sin nettleser; endres
+  den, vises den igjen. Ren tekst (ingen HTML), maks 500 tegn. Vises ikke på infoskjermene. Endringer logges.
 - **Manuell migreringsliste (koordinator):** **Admin → Eksport** laster ned hele lista som Excel (oversikt, alle brukere
   og ett ark per avdeling) eller CSV: status, hvem, hvert sjekkpunkt (✓ med navn, eller ☐), hva som mangler, notat/avvik
   og tomme kolonner for manuelt utført av og dato. Det som gjenstår står først. Brukes som reserve hvis systemet faller ut.
@@ -552,6 +559,7 @@ test/
   tidsbruk.test.js        tidsbruk, «Pågår nå», rapport, kontoimport og startpassord
   slett-kontoer.test.js   sletting av ubrukte kontoer
   instruksjoner.test.js   instruksjoner og bilder per sjekkpunkt
+  kunngjoringer.test.js   kunngjøringer: tilgang, validering, utløp, live-oppdatering
   migreringsliste.test.js manuell migreringsliste (JSON og CSV)
   utlopt.test.js          utløpt reservasjon
 ```

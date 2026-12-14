@@ -28,6 +28,7 @@ function imageType(b) {
   if (b.length > 12 && String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP') return 'image/webp';
   return null;
 }
+const MAX_KUNNGJ = 50, MAX_KUNNGJ_TEKST = 500, NIVAER = ['info', 'viktig'];
 const MAX_BODY = 1024 * 1024;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const lcAscii = (s) => s.replace(/[A-Z]/g, (ch) => ch.toLowerCase()); // som SQLite sin COLLATE NOCASE: bare A–Z
@@ -298,7 +299,7 @@ export async function createApp(db, opts = {}) {
   /* ---------------- tilstand + live ---------------- */
   app.get('/api/state', auth, async (c) => {
     const { cfg, avd, users, brukere } = await snapshot();
-    return c.json({ serverNow: Date.now(), me: publicUser(c.get('user')), config: cfg, avdelinger: avd, users, brukere });
+    return c.json({ serverNow: Date.now(), me: publicUser(c.get('user')), config: cfg, avdelinger: avd, users, brukere, kunngjoringer: await aktiveKunngj() });
   });
 
   app.get('/api/events', auth, async (c) => hub.connect({ uid: c.get('user').id, ip: ipOf(c), device: deviceOf(c.req.header('user-agent')), sess: c.get('sess'), until: c.get('user').expires_at }));
@@ -682,6 +683,67 @@ export async function createApp(db, opts = {}) {
       'Content-Type': b.type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline',
       'Cache-Control': 'private, max-age=86400', 'Cross-Origin-Resource-Policy': 'same-origin',
     });
+  });
+
+  /* ---------------- kunngjøringer (banner på migreringssiden) ---------------- */
+  // Koordinator legger inn, endrer og sletter. Alle innloggede får de aktive i /api/state og live via SSE (ikke infoskjermene).
+  // Teksten er ren tekst; klienten escaper den. Utløpte kunngjøringer sendes ikke ut, og klienten skjuler dem selv når tiden går ut.
+  const kunngjOut = (r) => ({ id: r.id, tekst: r.tekst, niva: r.niva, aktiv: !!r.aktiv, til: r.til ?? null, opprettet: r.created_at, v: r.updated_at });
+  const aktiveKunngj = async () => (await db.all('SELECT * FROM kunngjoringer WHERE aktiv = 1 AND (til IS NULL OR til > ?) ORDER BY id DESC', [Date.now()])).map(kunngjOut);
+  const pushKunngj = async () => hub.broadcast({ t: 'kunngjoringer', list: await aktiveKunngj() });
+  const kunngjById = async (id) => { const r = await db.get('SELECT * FROM kunngjoringer WHERE id = ?', [Number(id) || 0]); if (!r) throw new HttpError(404, 'Fant ikke kunngjøringen.', 'not_found'); return r; };
+  /** Les og kontroller feltene. partial: bare feltene som er med (PATCH). */
+  function kunngjFelt(b, partial) {
+    const f = {};
+    if (!partial || 'tekst' in b) {
+      const t = typeof b.tekst === 'string' ? b.tekst.replace(/\r\n?/g, '\n').trim() : '';
+      if (!t) throw bad('Skriv inn en tekst.');
+      if (t.length > MAX_KUNNGJ_TEKST) throw bad(`Teksten kan være maks ${MAX_KUNNGJ_TEKST} tegn.`);
+      f.tekst = t;
+    }
+    if (!partial || 'niva' in b) {
+      const n = b.niva ?? 'info';
+      if (!NIVAER.includes(n)) throw bad('Ugyldig nivå.');
+      f.niva = n;
+    }
+    if (!partial || 'aktiv' in b) {
+      if (b.aktiv != null && typeof b.aktiv !== 'boolean') throw bad('Ugyldig verdi for aktiv.');
+      f.aktiv = b.aktiv === false ? 0 : 1;
+    }
+    if (!partial || 'til' in b) {
+      const til = b.til ?? null;
+      if (til !== null && (!Number.isSafeInteger(til) || til <= Date.now() || til > Date.now() + 366 * 86400e3)) throw bad('Utløpstiden må være i framtiden (innen ett år).');
+      f.til = til;
+    }
+    return f;
+  }
+  app.get('/api/kunngjoringer', auth, admin, async (c) => c.json({ kunngjoringer: (await db.all('SELECT * FROM kunngjoringer ORDER BY id DESC')).map(kunngjOut) }));
+  app.post('/api/kunngjoringer', auth, admin, async (c) => {
+    const f = kunngjFelt(bodyOf(c), false);
+    if ((await db.get('SELECT COUNT(*) n FROM kunngjoringer')).n >= MAX_KUNNGJ) throw bad(`Det er allerede ${MAX_KUNNGJ} kunngjøringer. Slett noen først.`);
+    const now = Date.now();
+    const r = await db.get('INSERT INTO kunngjoringer(tekst, niva, aktiv, til, created_at, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *', [f.tekst, f.niva, f.aktiv, f.til, now, c.get('user').id, now]);
+    await logEvent(c.get('user').id, null, 'kunngjøring lagt til', { id: r.id, niva: r.niva });
+    await pushKunngj();
+    return c.json({ kunngjoring: kunngjOut(r) });
+  });
+  app.patch('/api/kunngjoringer/:id', auth, admin, async (c) => {
+    const r = await kunngjById(c.req.param('id'));
+    const f = kunngjFelt(bodyOf(c), true);
+    const cols = Object.keys(f);
+    if (!cols.length) return c.json({ kunngjoring: kunngjOut(r) });
+    // monoton versjon, også når to endringer kommer i samme millisekund
+    await db.run(`UPDATE kunngjoringer SET ${cols.map((k) => `${k} = ?`).join(', ')}, updated_at = MAX(updated_at + 1, ?) WHERE id = ?`, [...cols.map((k) => f[k]), Date.now(), r.id]);
+    await logEvent(c.get('user').id, null, 'kunngjøring endret', { id: r.id, felt: cols });
+    await pushKunngj();
+    return c.json({ kunngjoring: kunngjOut(await kunngjById(r.id)) });
+  });
+  app.delete('/api/kunngjoringer/:id', auth, admin, async (c) => {
+    const r = await kunngjById(c.req.param('id'));
+    await db.run('DELETE FROM kunngjoringer WHERE id = ?', [r.id]);
+    await logEvent(c.get('user').id, null, 'kunngjøring slettet', { id: r.id });
+    await pushKunngj();
+    return c.json({ ok: true });
   });
 
   app.post('/api/import', auth, admin, async (c) => {

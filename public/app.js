@@ -73,7 +73,8 @@ const S = {
   logQ:{epj:'',user:'',alle:false}, doneQ:{epj:'',status:'',user:''}, doneSide:1, myLog:undefined, myQ:'', mySide:1, myPg:null, logRows:undefined, logSide:1, logPg:null, logBusy:false, myLogBusy:false, admTab: ls.get('admTab','import'), dashMode: ls.get('dashMode','total'), dashDay: 0, screen:null, screenErr:'', adminScreens:undefined,
   stale:false, lastSnap:0, es:null,
   imp:null, lastDone:null,
-  adminUsers:null, titleDraft:null, kontoMsg:null
+  adminUsers:null, titleDraft:null, kontoMsg:null,
+  kunngj:[], kunngjAdmin:undefined, kEdit:null, kLukket: ls.get('kunngjLukket', {})
 };
 const now = () => Date.now() + S.skew;
 
@@ -194,7 +195,7 @@ async function loadState(){
   const screen = S.screen; // infoskjerm: egen adresse, ingen innlogget bruker og ingen sjekkliste-kladd
   const s = await api('GET', screen ? '/api/screen/'+screen : '/api/state');
   S.skew = s.serverNow - Math.round((t0+Date.now())/2);
-  if (!screen){ S.me = s.me; setRole(); }
+  if (!screen){ S.me = s.me; setRole(); S.kunngj = s.kunngjoringer || []; }
   S.config = !screen && S._ckDraft ? {...s.config, sjekkliste:S._ckDraft} : s.config;
   S.avdelinger = s.avdelinger || {};
   setUsers(s.users);
@@ -221,6 +222,7 @@ function connect(){
     else if (m.t==='rows') applyRows(m.rows);
     else if (m.t==='freed') freedByAdmin(m);
     else if (m.t==='config'){ S.config = S._ckDraft ? {...m.config, sjekkliste:S._ckDraft} : m.config; schedule(); }
+    else if (m.t==='kunngjoringer'){ S.kunngj = m.list || []; if (S.canEdit && S.view==='admin' && S.admTab==='kunngjoringer') loadKunngj(); schedule(); }
     else if (m.t==='users'){ setUsers(m.users); if (S.canEdit && S.view==='admin') loadUsers(); schedule(); }
     else if (m.t==='reload'){ clearTimeout(reloadT); reloadT = setTimeout(()=>loadState().catch(()=>{}), 150); }
     else if (m.t==='me'){ api('GET','/api/me').then(r=>{ if (r.user){ S.me=r.user; setRole(); route(); } }).catch(()=>{}); }
@@ -985,7 +987,7 @@ function migView(){
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
     </div>
     <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
-    ${body}${d?ckPanel():''}
+    ${kunngjBanner(t)}${body}${d?ckPanel():''}
     <div class="spacer"></div>
     <div class="dock"><div class="dock-in">${dock}</div></div>
   </div>`;
@@ -1828,6 +1830,77 @@ async function downloadMigreringsliste(){
   }catch(e){ toast(e.message||'Kunne ikke lage migreringslista.'); }
   finally{ S.mlBusy = false; render(); }
 }
+/* ---- Kunngjøringer: banner på migreringssiden, redigeres under Admin → Kunngjøringer ---- */
+const NIVA_LABEL = {info:'Info', viktig:'Viktig'};
+/** Aktive kunngjøringer som ikke er utløpt og ikke lukket av meg (lukking huskes per versjon, så en endret kunngjøring vises igjen). */
+function kunngjSynlige(t=now()){ return (S.kunngj||[]).filter(k=>k.aktiv && (k.til==null || k.til>t) && S.kLukket?.[k.id]!==k.v); }
+function kunngjBanner(t){
+  const list = kunngjSynlige(t);
+  if (!list.length) return '';
+  return `<div class="kunngj" role="region" aria-label="Kunngjøringer">${list.map(k=>`<div class="kunngj-i ${k.niva==='viktig'?'viktig':'info'}" data-key="kg-${k.id}-${k.v}" ${k.niva==='viktig'?'role="alert"':''}>
+    ${(k.niva==='viktig'?IC.flag:ICN.info).replace('<svg','<svg width="18" height="18" style="flex:none" aria-hidden="true"')}
+    <div class="grow"><span class="kunngj-k">${k.niva==='viktig'?'Viktig':'Kunngjøring'}</span><div class="kunngj-t">${esc(k.tekst)}</div></div>
+    <button class="iconbtn" data-act="kLukk" data-id="${k.id}" aria-label="Lukk kunngjøringen">${IC.close}</button></div>`).join('')}</div>`;
+}
+async function loadKunngj(){
+  if (S._kLoading) return; S._kLoading = true;
+  try{ const r = await api('GET','/api/kunngjoringer'); S.kunngjAdmin = r.kunngjoringer; schedule(); }
+  catch(e){ if (S.kunngjAdmin===undefined) S.kunngjAdmin = []; handleWriteErr(e); }
+  finally{ S._kLoading = false; }
+}
+function kunngjOf(t){ return S.kunngjAdmin?.find(k=>k.id===+t.dataset.id); }
+const dtLocal = ms => { if (!ms) return ''; const d = new Date(ms); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,16); };
+const dtKort = ms => new Date(ms).toLocaleString('nb-NO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+function kunngjStatus(k, t=now()){
+  if (k.til!=null && k.til<=t) return `<span class="badge ny">Utløpt ${esc(dtKort(k.til))}</span>`;
+  if (!k.aktiv) return '<span class="badge ny">Av</span>';
+  return `<span class="badge ferdig">Vises${k.til!=null?' til '+esc(dtKort(k.til)):''}</span>`;
+}
+function kunngjCard(){
+  const list = S.kunngjAdmin;
+  if (list===undefined) loadKunngj();
+  const t = now();
+  const rows = (list||[]).map(k=>`<div class="kg-row" data-key="kga-${k.id}">
+      <div class="grow"><div class="kg-meta">${k.niva==='viktig'?'<span class="badge avvik">Viktig</span>':'<span class="badge pagar">Info</span>'} ${kunngjStatus(k, t)} <span class="note-sm" style="margin:0">Lagt inn ${esc(dtKort(k.opprettet))}</span></div>
+      <div class="kunngj-t">${esc(k.tekst)}</div></div>
+      <div class="kg-acts"><button class="btn sm ghost" data-act="kAktiv" data-id="${k.id}" ${k.til!=null&&k.til<=t?'disabled':''}>${k.aktiv?'Slå av':'Slå på'}</button><button class="iconbtn" data-act="kRed" data-id="${k.id}" aria-label="Rediger">${ICN.pencil}</button><button class="iconbtn" data-act="kSlett" data-id="${k.id}" aria-label="Slett">${IC.trash}</button></div>
+    </div>`).join('');
+  return `<div><div class="card pad">
+    <h2>Kunngjøringer</h2>
+    <p class="sub" style="margin-top:-4px">Vises som banner øverst på migreringssiden for alle innloggede, med en gang. Hver medarbeider kan lukke en kunngjøring; endrer du den, vises den igjen.</p>
+    <div style="margin-bottom:12px"><button class="btn primary" data-act="kNy">${IC.plus} Ny kunngjøring</button></div>
+    ${list===undefined?'<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>':(rows?`<div class="kg-list">${rows}</div>`:'<p class="note-sm">Ingen kunngjøringer ennå.</p>')}
+    <p class="note-sm">Ikke skriv pasientopplysninger i kunngjøringer.</p>
+  </div>${S.kEdit?kunngjDialog():''}</div>`;
+}
+function kunngjDialog(){
+  const k = S.kEdit;
+  return `<div class="sheet-bg ckedit-bg" role="dialog" aria-modal="true" aria-labelledby="kEditH">
+    <div class="sheet ckedit">
+      <div class="sheet-h"><div><div class="ckpanel-k">Kunngjøring</div><h3 id="kEditH">${k.id?'Rediger kunngjøring':'Ny kunngjøring'}</h3></div><button class="iconbtn" data-act="kEditClose" aria-label="Lukk">${IC.close}</button></div>
+      <div class="sheet-b ckedit-b">
+        <div class="field"><label for="kTekst">Tekst</label><textarea class="input" id="kTekst" data-in="kTekst" rows="4" maxlength="500" placeholder="F.eks. Ny EPJ er nede mellom 12 og 13. Vent med å kvittere til den er oppe igjen.">${esc(k.tekst)}</textarea></div>
+        <div class="two">
+          <div class="field"><label for="kNiva">Type</label><select class="input" id="kNiva" data-chg="kNiva">${Object.entries(NIVA_LABEL).map(([v,l])=>`<option value="${v}" ${k.niva===v?'selected':''}>${l}</option>`).join('')}</select></div>
+          <div class="field"><label for="kTil">Skjules automatisk <span class="muted" style="font-weight:400">(valgfritt)</span></label><input class="input" type="datetime-local" id="kTil" data-chg="kTil" value="${esc(dtLocal(k.til))}"></div>
+        </div>
+        <label class="ckann" style="margin:4px 0 8px"><input type="checkbox" id="kAktivIn" data-chg="kAktivIn" ${k.aktiv?'checked':''}> Vis nå</label>
+      </div>
+      <div class="ckedit-f"><button class="btn ghost" data-act="kEditClose">Avbryt</button><button class="btn primary" data-act="kEditSave" ${k.busy?'disabled':''}>${k.id?'Lagre':'Publiser'}</button></div>
+    </div></div>`;
+}
+async function saveKunngj(){
+  const k = S.kEdit; if (!k || k.busy) return;
+  const til = $('#kTil')?.value ? new Date($('#kTil').value).getTime() : null;
+  const body = {tekst:($('#kTekst')?.value ?? k.tekst).trim(), niva:k.niva, aktiv:!!k.aktiv, til};
+  if (!body.tekst){ toast('Skriv inn en tekst.'); return; }
+  k.busy = true; render();
+  try{
+    if (k.id) await api('PATCH', `/api/kunngjoringer/${k.id}`, body); else await api('POST', '/api/kunngjoringer', body);
+    S.kEdit = null; toast(k.id ? '✓ Kunngjøringen er lagret' : (body.aktiv ? '✓ Kunngjøringen vises nå' : '✓ Kunngjøringen er lagret (av)'));
+    await loadKunngj();
+  } catch(e){ k.busy = false; render(); handleWriteErr(e); }
+}
 function adminView(){
   if (!S.canEdit) return `<div class="empty">Kun for koordinator.</div>`;
   const all = rows();
@@ -1857,8 +1930,8 @@ function adminView(){
   }
   const items = checklist();
   const tittel = S.titleDraft ?? S.config?.tittel ?? '';
-  const tab = ['users','import','ferdige','rapport','oppsett','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
-  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
+  const tab = ['users','import','ferdige','rapport','oppsett','kunngjoringer','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
+  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['kunngjoringer','Kunngjøringer'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
   const body = {
     users: `${usersCard()}`,
     import: `<div>
@@ -1885,6 +1958,7 @@ function adminView(){
     ferdige: doneCard(),
     rapport: rapportCard(),
     om: omCard(),
+    kunngjoringer: kunngjCard(),
     infoskjerm: screenCard(),
     logg: logCard(),
     eksport: `<div>
@@ -2210,7 +2284,18 @@ const ACT = {
     try{ await api('DELETE',`/api/screens/${x.id}`); await loadScreens(); toast('Skjermen er slettet.'); }
     catch(e){ toast(e.message||'Kunne ikke slette.'); }
   },
-  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); render(); },
+  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); if (S.admTab==='kunngjoringer') loadKunngj(); render(); },
+  kLukk: t=>{ const k = S.kunngj.find(x=>x.id===+t.dataset.id); if (!k) return; S.kLukket = {...S.kLukket, [k.id]:k.v}; ls.set('kunngjLukket', S.kLukket); render(); },
+  kNy: ()=>{ S.kEdit = {tekst:'', niva:'info', aktiv:true, til:null}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
+  kRed: t=>{ const k = kunngjOf(t); if (!k) return; S.kEdit = {...k}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
+  kEditClose: ()=>{ S.kEdit = null; render(); },
+  kEditSave: ()=>saveKunngj(),
+  kAktiv: async t=>{ const k = kunngjOf(t); if (!k) return;
+    try{ await api('PATCH', `/api/kunngjoringer/${k.id}`, {aktiv:!k.aktiv}); toast(k.aktiv ? 'Kunngjøringen er slått av' : 'Kunngjøringen vises nå'); await loadKunngj(); } catch(e){ handleWriteErr(e); } },
+  kSlett: async t=>{ const k = kunngjOf(t); if (!k) return;
+    const ok = await modal({title:'Slette kunngjøringen?', text:k.tekst.length>120 ? k.tekst.slice(0,120)+' …' : k.tekst, ok:'Slett', danger:true});
+    if (!ok) return;
+    try{ await api('DELETE', `/api/kunngjoringer/${k.id}`); toast('Kunngjøringen er slettet'); await loadKunngj(); } catch(e){ handleWriteErr(e); } },
   donePage: t=>{ S.doneSide += +t.dataset.d; render(); },
   bulkMal: ()=>downloadBulkMal(),
   bulkMalCsv: ()=>downloadBulkMalCsv(),
@@ -2315,6 +2400,7 @@ const ACT = {
   }
 };
 const INP = {
+  kTekst: t=>{ if (S.kEdit) S.kEdit.tekst = t.value; },
   ckEditInfo: t=>{ if (S.ckEdit) S.ckEdit.info = t.value; },
   bulkText: t=>{ S.bulk = {...(S.bulk||{}), text:t.value}; },
   note: t=>noteInput(t.value),
@@ -2324,6 +2410,9 @@ const INP = {
   ck: ()=>{ S._ckDraft = readCkInputs(); S.config = {...S.config, sjekkliste:S._ckDraft}; }
 };
 const CHG = {
+  kNiva: t=>{ if (S.kEdit) S.kEdit.niva = t.value; },
+  kAktivIn: t=>{ if (S.kEdit) S.kEdit.aktiv = t.checked; },
+  kTil: t=>{ if (S.kEdit) S.kEdit.til = t.value ? new Date(t.value).getTime() : null; },
   file: t=>handleFile(t.files[0]),
   ckImg: t=>{ addCkImage(t.files[0]); t.value=''; },
   bulkFile: t=>{ handleBulkFile(t.files[0]); t.value=''; },
@@ -2354,7 +2443,7 @@ document.addEventListener('click', e=>{
 document.addEventListener('submit', e=>{ const f=e.target; if (f.dataset && FORM[f.dataset.form]){ e.preventDefault(); FORM[f.dataset.form](f); } });
 document.addEventListener('input', e=>{ const t=e.target; if (t.dataset && INP[t.dataset.in]) INP[t.dataset.in](t); });
 document.addEventListener('change', e=>{ const t=e.target; if (t.dataset && CHG[t.dataset.chg]) CHG[t.dataset.chg](t); });
-document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.kEdit && !document.querySelector('.modal-bg')){ S.kEdit=null; render(); return; } if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
 document.addEventListener('dragover', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
 document.addEventListener('dragleave', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d) d.classList.remove('over'); });
 document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); handleFile(e.dataTransfer.files[0]); } });

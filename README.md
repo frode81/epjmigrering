@@ -89,16 +89,18 @@ flowchart LR
 
 | Del | Fil | Ansvar |
 |---|---|---|
-| Kjerne | `server/app.js` | API-ruter, roller, reservasjon, import, eksport, sikkerhetskopi |
+| Kjerne | `server/app.js` | API-ruter, roller, reservasjon, tidsbruk, import av brukere og kontoer, rapport, migreringsliste, instruksjoner og bilder, eksport, sikkerhetskopi |
 | Innlogging | `server/auth.js` | Passord (scrypt), sesjoner, engangslenker, innloggingsbegrensning |
 | Kryptering | `server/vault.js` | Notater og loggdetaljer krypteres med AES-256-GCM (`DATA_KEY`) |
 | Database | `server/db.js` / `server/d1.js` | Samme grensesnitt mot SQLite og D1 |
 | Sanntid | `server/hub.js` | Server-Sent Events til alle åpne skjermer og brukere |
 | Skjema | `migrations/*.sql` | Felles databaseskjema for begge driftsformer. Filene kjøres i navnerekkefølge, hver bare én gang |
 | Klient | `public/app.js`, `public/styles.css` | Hele brukergrensesnittet, uten byggesteg for Docker |
+| Excel | `vendor/xlsx-0.20.3.tgz` | SheetJS for import og eksport av Excel, lagret i repoet fordi den ikke publiseres på npm |
+| Tester | `test/*.test.js` | node:test mot en SQLite-database i minnet. Kjøres før hver commit (`.githooks/`) og i GitHub Actions |
 
-Datamodellen består av fem hovedtabeller. Hver bruker i importlisten får én rad i `brukere`,
-og hver handling skrives i `logg`:
+Datamodellen har ti tabeller. Hver bruker i importlisten får én rad i `brukere`, og hver handling
+skrives i `logg`. Resten er kontoer, innlogging, oppsett, skjermer og bilder:
 
 ```mermaid
 erDiagram
@@ -108,14 +110,34 @@ erDiagram
     brukere ||--o{ logg : "har historikk"
     users ||--o{ sessions : "har"
     users ||--o{ login_tokens : "har"
+    users ||--o{ bilder : "laster opp"
 
     avdelinger { int id string navn }
-    brukere { int id string epj_id int avd_id string status string sjekk string notat int claim_by int claim_until }
-    users { int id string username string role bool active }
-    logg { int id int at string handling string epj_id }
-    sessions { string token_hash int expires_at }
-    login_tokens { string token_hash int expires_at }
+    brukere { int id string epj_id int avd_id string status string sjekk string sjekk_av string notat int claim_by int claim_at int claim_until int tid_ms int done_by int done_at int rad int updated_at }
+    users { int id string username string name string role bool active bool must_change int last_login }
+    logg { int id int at int user_id int bruker_id string handling string detaljer string epj_id }
+    sessions { string token int user_id int expires_at }
+    login_tokens { string token int user_id int created_by int expires_at }
+    bilder { string id string type string data int size int created_by }
+    screens { int id string name string token string allow int last_seen }
+    settings { string key string value }
+    rate_limits { string key int n int until }
 ```
+
+| Tabell | Innhold |
+|---|---|
+| `brukere` | Én rad per bruker som skal migreres. `status` er `ny`, `ferdig`, `delvis` eller `avvik`. `sjekk` og `sjekk_av` er JSON med avkrysninger og hvem som kvitterte hvert punkt. `claim_at`/`claim_until` er reservasjonen, og `tid_ms` er samlet behandlingstid |
+| `users` | Kontoer med rolle. `must_change` = 1 betyr at startpassordet må byttes ved neste innlogging |
+| `logg` | Alle handlinger, med EPJ-ID lagret direkte så historikken overlever «Slett alle». Slettes aldri |
+| `settings` | Oppsett som nøkkel/JSON-verdi, f.eks. migreringsnavn, sjekkliste og instruksjoner per punkt |
+| `bilder` | Instruksjonsbilder (PNG, JPEG eller WebP, base64, maks 600 kB). Slettes når ingen punkter bruker dem |
+| `screens` | Infoskjermer med egen lenke og valgfri IP-liste |
+| `sessions`, `login_tokens` | Innloggingsøkter og engangslenker, lagret som SHA-256-hash |
+| `rate_limits` | Tellere for innloggingsforsøk per brukernavn og per IP |
+
+Migreringene i `migrations/` bygger skjemaet steg for steg: `0001` grunnskjema, `0002` indekser, `0003` status
+`delvis`, `0004` `sjekk_av`, `0005` tidsbruk (`claim_at`, `tid_ms`), `0006` `must_change`, `0007` indeks på
+`logg.user_id` og `0008` tabellen `bilder`. Hver fil kjøres bare én gang og føres i `schema_migrations`.
 
 Notater og loggdetaljer lagres kryptert. Sesjonstokener og engangslenker lagres bare som
 SHA-256-hash. Infoskjermer får bare anonymiserte data, uten EPJ-ID og notater.
@@ -291,6 +313,9 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 
 - **Reservasjon:** «Hent neste bruker» reserverer atomisk på serveren i 60 minutter, så to
   personer aldri får samme bruker. Én aktiv reservasjon per person. Den forlenges når du krysser av.
+- **Utløpt reservasjon:** står man stille i 60 minutter, blir brukeren ledig for andre. Fem minutter før vises en
+  advarsel med «Forleng 60 min». Når den har gått ut, vises et banner. **Fortsett** tar brukeren tilbake hvis ingen andre
+  har tatt den, og **Hent neste** gir en annen bruker. Avkrysningene er lagret.
 - **Live:** endringer pushes til alle åpne nettlesere med Server-Sent Events.
 - **Historikk:** alle handlinger (reservert, overtatt, ferdig, avvik, gjenåpnet, sjekkliste og notat endret …) logges og kan ses per bruker.
 - **Logg (koordinator):** under **Admin → Logg** ser koordinatoren hvem som har gjort hva med en gammel EPJ-ID, med tidspunkt. Søk på EPJ-ID (begynner med), filtrer på medarbeider, og velg «Vis også administrative hendelser» for import, kontoendringer, eksport og lignende. Nyeste står først, 25 per side med «Forrige»/«Neste» og totalt antall.
@@ -317,6 +342,8 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), med grafer for fremdrift, behandlet per dag og tid per
   avdeling. Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.
   Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
+- **Om appen:** **Admin → Om appen** viser kort hvordan appen er bygget, hvem som har utviklet den, lenke til kildekoden
+  og hva kommunens IKT må gjøre før appen tas i bruk (gjennomgang av koden, testing, ROS-analyse, HTTPS og nettverkstilgang).
 
 ## Roller
 
@@ -488,7 +515,7 @@ sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
 
 ```bash
 npm run dev      # Docker/Node: restarter ved filendringer
-npm test         # API-tester (node:test) mot en database i minnet
+npm test         # alle tester (node:test) mot en database i minnet, ca. 3 sekunder
 npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
 ```
 
@@ -510,6 +537,21 @@ public/
   index.html, styles.css, app.js   klienten (ingen byggesteg)
 migrations/  database-skjema (brukes av både D1 og SQLite)
 scripts/build-assets.js   samler statiske filer for Cloudflare
+scripts/install-hooks.js  aktiverer .githooks/ ved npm install
+vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
-test/api.test.js
+.githooks/pre-commit      kjører npm test før hver commit
+.github/workflows/        GitHub Actions: npm ci, npm test og npm audit
+test/
+  helpers.js              starter appen mot en database i minnet
+  api.test.js             hovedflyten: oppsett, kontoer, import, reservasjon, sjekkliste, logg, eksport, skjermer, sikkerhetshoder
+  security.test.js        tilgang, CSRF, XSS, SQL-injeksjon, sesjoner, lekkasjer
+  hardening.test.js       reservasjonsregler, to-person-regelen, innloggingsbegrensning per brukernavn og IP
+  concurrency.test.js     samtidige reservasjoner, lagringer og importer, mellomrom i brukernavn
+  migrations.test.js      databasemigreringene
+  tidsbruk.test.js        tidsbruk, «Pågår nå», rapport, kontoimport og startpassord
+  slett-kontoer.test.js   sletting av ubrukte kontoer
+  instruksjoner.test.js   instruksjoner og bilder per sjekkpunkt
+  migreringsliste.test.js manuell migreringsliste (JSON og CSV)
+  utlopt.test.js          utløpt reservasjon
 ```

@@ -492,6 +492,8 @@ npm test         # API-tester (node:test) mot en database i minnet
 npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
 ```
 
+**Automatiske tester:** `npm install` aktiverer en pre-commit-hook (`.githooks/pre-commit`) som kjører `npm test` før hver commit og stopper commiten hvis noe feiler. Hopp over i nødsfall med `git commit --no-verify`. GitHub Actions (`.github/workflows/test.yml`) kjører `npm ci`, `npm test` og `npm audit` på hver push til `main` og hver PR.
+
 ```
 server/
   app.js     Hono-app (Web-standard Request/Response): innlogging, API, skjermer. Felles for begge driftsformer

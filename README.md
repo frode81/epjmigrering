@@ -219,6 +219,27 @@ først åpner siden opprette koordinatoren. Du kan også opprette den fra server
 
 ## Docker
 
+Komplett oppskrift for en Linux-server med Docker og git. Alt kan kopieres rett inn.
+
+**1. Hent koden**
+
+```bash
+git clone https://github.com/frode81/epjmigrering.git
+cd epjmigrering
+```
+
+**2. Lag krypteringsnøkkel (bare første gang)**
+
+```bash
+openssl rand -base64 32 > nokkel.txt
+chmod 600 nokkel.txt
+```
+
+- Ta en kopi av `nokkel.txt` et trygt sted, atskilt fra sikkerhetskopiene. Uten den kan ikke notatene leses.
+- `nokkel.txt` er i `.gitignore` og `.dockerignore`, så den havner verken i git eller i imaget.
+
+**3. Bygg og start**
+
 ```bash
 docker build -t epj-migrering .
 
@@ -227,22 +248,48 @@ docker run -d --name epj-migrering --restart unless-stopped \
   -v epj-data:/data \
   -e COOKIE_SECURE=1 \
   -e TRUST_PROXY=1 \
+  -e LOGIN_IP_MAX=1000 \
   -e DATA_KEY="$(cat nokkel.txt)" \
   epj-migrering
 ```
 
-- Databasen ligger i volumet `/data`. Uten volum mister du alt når containeren fjernes.
+- `-v epj-data:/data`: SQLite-databasen ligger i Docker-volumet `epj-data`. Uten volum mister du alt når containeren fjernes.
+- `-p 127.0.0.1:3000:3000`: bare en proxy på samme maskin når appen. Sett en HTTPS-proxy (Caddy, nginx, Traefik …) foran, se [Driftssjekkliste](#driftssjekkliste).
+- `COOKIE_SECURE=1`: appen nås over HTTPS. Fjern linja bare ved testing over http.
+- `TRUST_PROXY=1`: **bare** når en proxy står foran og overskriver `X-Forwarded-For`. Står appen direkte på nettet, fjern linja, ellers kan hvem som helst forfalske IP-adressen sin.
+- `LOGIN_IP_MAX=1000`: når alle medarbeiderne kommer fra samme kommune-IP (NAT/proxy). Har hver bruker egen IP, kan linja fjernes (standard 100). Se [Mange brukere samtidig](#mange-brukere-samtidig).
+- Databasetabellene opprettes og oppgraderes automatisk ved oppstart.
 - Containeren kjører som ikke-privilegert bruker (`node`) og har en helsesjekk (`/healthz`).
-- `-p 127.0.0.1:3000:3000` gjør at bare en proxy på samme maskin når appen. Sett en
-  HTTPS-proxy (Caddy, nginx, Traefik …) foran, se [Driftssjekkliste](#driftssjekkliste).
-- `TRUST_PROXY=1` skal **bare** settes når en proxy står foran og overskriver `X-Forwarded-For`.
-  Står appen direkte på nettet, må variabelen utelates, ellers kan hvem som helst forfalske
-  IP-adressen sin.
-- Opprett eller tilbakestill koordinator i en kjørende container:
+
+**4. Sjekk at den kjører**
 
 ```bash
-docker exec -it epj-migrering node --disable-warning=ExperimentalWarning server/cli.js brukernavn "Fullt navn" passord123
+docker inspect -f '{{.State.Health.Status}}' epj-migrering   # «healthy» etter ca. 30 sek
+docker logs epj-migrering
 ```
+
+**5. Opprett første koordinator (gjør dette med en gang)**
+
+```bash
+docker exec -it epj-migrering node --disable-warning=ExperimentalWarning server/cli.js brukernavn "Fullt navn" 'EtSterktPassord123'
+```
+
+- Så lenge det ikke finnes brukere, kan den som først åpner siden bli koordinator. Opprett kontoen før proxyen slippes til.
+- Samme kommando tilbakestiller passordet til en koordinator som har glemt det.
+
+**Oppdatere til ny versjon**
+
+```bash
+cd epjmigrering
+git pull
+docker build -t epj-migrering .
+docker stop epj-migrering && docker rm epj-migrering
+# kjør så docker run-kommandoen fra steg 3 på nytt (samme volum og samme nokkel.txt)
+```
+
+- Data i volumet `epj-data` beholdes. Nye databasemigreringer kjøres automatisk ved oppstart.
+- Ta gjerne en sikkerhetskopi først (Admin → Eksport og sikkerhetskopi, se [Backup og gjenoppretting](#backup-og-gjenoppretting)).
+- Rydd bort gamle images ved behov: `docker image prune`.
 
 ## Cloudflare Workers og D1
 

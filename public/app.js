@@ -139,6 +139,7 @@ function avdKeys(){
   return Object.keys(a).sort((x,y)=>(a[x].navn||x).localeCompare(a[y].navn||y,'nb'));
 }
 function checklist(){return S.config?.sjekkliste || [];}
+const ICN_NA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M7 12h10"/></svg>';
 /** Gruppen «Hent neste» henter fra: 'delvis' bare når den er valgt og det finnes delvis ferdige i utvalget, ellers 'ny' (uferdige). */
 function queueMode(c){ return S.queue==='delvis' && c.delvis>0 ? 'delvis' : 'ny'; }
 /** Liten tekst under et sjekkpunkt: hvem som kvitterte det, eller at det må kvitteres av en annen person. */
@@ -149,14 +150,16 @@ function checkBlock(d, e, items, i){
   if (!it?.annen || i<1 || e.sjekk[it.id] || !S.me) return null;
   const p = items[i-1];
   if (!e.sjekk[p.id]) return {kort:`Låst til «${p.tekst}» er kvittert, av en annen enn deg`, lang:`«${p.tekst}» må kvitteres først, av en annen person enn deg.`};
+  if (e.sjekk[p.id]==='na') return null; // forrige punkt er ikke aktuelt: ingenting å kontrollere
   // forrige punkt kan være krysset av lokalt og ikke lagret ennå (da er det mitt)
   const by = d.sjekk?.[p.id] ? d.sjekkAv?.[p.id] : S.me.id;
   if (by===S.me.id) return {kort:`Låst for deg: du kvitterte «${p.tekst}». En annen må kvittere dette`, lang:`«${it.tekst}» må kvitteres av en annen enn den som kvitterte «${p.tekst}».`};
   return null;
 }
 function checkSub(d, it, e){
+  const na = e.sjekk[it.id]==='na';
   const by = d.sjekk?.[it.id] && e.sjekk[it.id] ? d.sjekkAv?.[it.id] : null;
-  const txt = by ? `Kvittert av ${name(by)}` : it.annen && !e.sjekk[it.id] ? 'Må kvitteres av en annen person' : '';
+  const txt = na ? `Ikke aktuelt${by?' · '+name(by):''}` : by ? `Kvittert av ${name(by)}` : it.annen && !e.sjekk[it.id] ? 'Må kvitteres av en annen person' : '';
   return txt ? `<span class="who">${esc(txt)}</span>` : '';
 }
 function counts(list, t=now()){
@@ -329,7 +332,7 @@ async function nextBruker(excludeId){
 function toggleCheck(kid){
   const d = getCur(); if (!d || !S.edit) return;
   if (S.readOnly){ toast('Du har bare lesetilgang.'); return; }
-  const v = !S.edit.sjekk[kid];
+  const v = S.edit.sjekk[kid]==='na' ? false : !S.edit.sjekk[kid]; // et punkt som er ikke aktuelt, åpnes igjen med ett trykk
   const items = checklist();
   const blocked = v ? checkBlock(d, S.edit, items, items.findIndex(x=>x.id===kid)) : null; // serveren håndhever det samme
   if (blocked){ haptic(30); toast(blocked.lang); return; }
@@ -337,6 +340,17 @@ function toggleCheck(kid){
   haptic(v?10:5);
   patchDoc(S.cur, {sjekk:{[kid]:v}});
   render();
+}
+/** «Ikke aktuelt» av/på for ett punkt. Teller som kvittert for «Ferdig», og angres med samme knapp (eller et trykk på punktet). */
+function toggleNa(kid){
+  const d = getCur(); if (!d || !S.edit) return;
+  if (S.readOnly){ toast('Du har bare lesetilgang.'); return; }
+  const v = S.edit.sjekk[kid]==='na' ? false : 'na';
+  S.edit.sjekk[kid] = v;
+  haptic(v?10:5);
+  patchDoc(S.cur, {sjekk:{[kid]:v}});
+  render();
+  if (v){ const it = checklist().find(x=>x.id===kid); toast(`«${it?.tekst||''}» er markert ikke aktuelt.`, 'Angre', ()=>{ if (S.edit?.sjekk[kid]==='na') toggleNa(kid); }); }
 }
 function noteInput(v){
   if (S.cur==null || !S.edit) return; S.edit.notat = v;
@@ -363,7 +377,7 @@ async function finish(status){
   }
   if (status==='ferdig' && done < items.length){
     haptic(30);
-    toast(`${done} av ${items.length} punkter er kvittert. Kvitter ut alle, eller bruk «Delvis ferdig».`); return;
+    toast(`${done} av ${items.length} punkter er kvittert. Kvitter ut alle (eller marker dem «Ikke aktuelt»), eller bruk «Delvis ferdig».`); return;
   }
   const id = S.cur;
   // Et notat kan beskrive et avvik. Spør før brukeren markeres ferdig, så avvik ikke forsvinner fra avvikslisten.
@@ -887,6 +901,7 @@ const IC2 = {
   dots:'<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   tick:'<svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  na:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/></svg>',
   pen:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>'
 };
 function ring(c){
@@ -1018,7 +1033,8 @@ function curView(d, t){
     </div>
     ${warn}
     <ul class="checks">${items.map((i,n)=>{ const b = checkBlock(d,e,items,n), hasInfo = !!(i.info || i.bilder?.length), open = hasInfo && S.infoOpen===i.id;
-      return `<li><div class="ckrow"><button class="check ${e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}><span class="box">${b?IC2.lock:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button>${hasInfo?`<button class="ckinfo${open?' on':''}" data-act="ckInfo" data-k="${esc(i.id)}" aria-expanded="${open?'true':'false'}" aria-controls="ckpanel" aria-label="Instruksjon: ${esc(i.tekst)}">${ICN.info}</button>`:''}</div></li>`; }).join('')}</ul>
+      const na = e.sjekk[i.id]==='na', ro = S.readOnly;
+      return `<li><div class="ckrow${na?' na':''}"><button class="check ${na?'na':e.sjekk[i.id]?'on':''}${b?' locked':''}" data-act="check" data-k="${esc(i.id)}"${b?' aria-disabled="true"':''}${na?' aria-label="'+esc(i.tekst)+': ikke aktuelt. Trykk for å angre."':''}><span class="box">${b?IC2.lock:na?ICN_NA:IC.check}</span><span class="t">${esc(i.tekst)}${b?`<span class="who">${esc(b.kort)}</span>`:checkSub(d,i,e)}</span></button>${ro||(e.sjekk[i.id]&&!na)?'':`<button class="ckna${na?' on':''}" data-act="ckNa" data-k="${esc(i.id)}" aria-pressed="${na}" aria-label="${na?'Angre ikke aktuelt':'Ikke aktuelt'}: ${esc(i.tekst)}" title="${na?'Angre «Ikke aktuelt»':'Ikke aktuelt for denne brukeren'}">${IC2.na}</button>`}${hasInfo?`<button class="ckinfo${open?' on':''}" data-act="ckInfo" data-k="${esc(i.id)}" aria-expanded="${open?'true':'false'}" aria-controls="ckpanel" aria-label="Instruksjon: ${esc(i.tekst)}">${ICN.info}</button>`:''}</div></li>`; }).join('')}</ul>
     <div class="note">${showNote
       ? `<label for="noteTa">Notat <span class="muted" style="font-weight:400">(påkrevd ved avvik)</span></label><textarea class="input" id="noteTa" data-in="note" rows="3" maxlength="5000" placeholder="F.eks. mangler vedtak, må avklares med saksbehandler">${esc(e.notat)}</textarea><p class="note-sm" style="margin:6px 0 0">Ikke skriv sensitive opplysninger i notatet, som navn, fødselsnummer eller helseopplysninger. Bruk den gamle EPJ-ID-en og beskriv bare hva som mangler.</p>`
       : `<button class="addnote" data-act="noteOpen">${IC2.pen} Legg til notat</button>`}</div>
@@ -1472,6 +1488,10 @@ function rapportCard(){
   const tidMax = Math.max(1, ...tidS.map(a=>a.tid.snitt));
   const tidBars = tidS.length ? `<div class="hb">${tidS.map(a=>`<div class="hb-n" title="${esc(a.navn)}">${esc(a.navn)}</div><div class="hb-t"><div class="bar" data-tip="${esc(a.navn)}: snitt ${d(a.tid.snitt)}, median ${d(a.tid.median)} (${fmt(a.tid.malt)} målt)"><span class="hb-acc" style="width:${a.tid.snitt/tidMax*100}%"></span></div></div><div class="hb-v num"><b>${d(a.tid.snitt)}</b> <span class="rsub">median ${d(a.tid.median)}</span></div>`).join('')}</div>
     ${T.tid.snitt!=null?`<p class="note-sm" style="margin:8px 0 0">Snitt for alle: <b>${d(T.tid.snitt)}</b> per bruker.</p>`:''}` : '<div class="empty">Ingen tidsmålinger ennå.</div>';
+  // «Ikke aktuelt» per sjekkpunkt: vises bare når noe er markert. Mange på samme punkt kan bety at punktet bør endres.
+  const sp = r.sjekkpunkter || [], naMax = Math.max(1, ...sp.map(x=>x.ikkeAktuelt));
+  const naBars = sp.some(x=>x.ikkeAktuelt) ? `<section class="rap-sec rap-wide"><h3 class="rap-h">Ikke aktuelt per sjekkpunkt</h3><div class="hb">${sp.map(x=>`<div class="hb-n" title="${esc(x.tekst)}">${x.nr}. ${esc(x.tekst)}</div><div class="hb-t"><div class="bar" data-tip="${esc(x.tekst)}: ${fmt(x.ikkeAktuelt)} ikke aktuelt, ${fmt(x.kvittert)} kvittert"><span class="hb-na" style="width:${x.ikkeAktuelt/naMax*100}%"></span></div></div><div class="hb-v num"><b>${fmt(x.ikkeAktuelt)}</b> <span class="rsub">brukere</span></div>`).join('')}</div>
+    <p class="note-sm" style="margin:8px 0 0">Antall brukere der punktet er markert «Ikke aktuelt». Teller som kvittert når brukeren markeres ferdig.</p></section>` : '';
   const P = T.brukere ? (T.ferdig+T.avvik)/T.brukere : 0, R = 52, Cc = 2*Math.PI*R;
   return `<div class="card pad rapport">${head}
     <div class="rap-hero">
@@ -1492,6 +1512,7 @@ function rapportCard(){
       <section class="rap-sec"><h3 class="rap-h">Fremdrift per avdeling</h3>${avdBars}</section>
       <section class="rap-sec"><h3 class="rap-h">Behandlet per dag${best.n?` <span class="rsub">· beste dag ${fmt(best.n)}</span>`:''}</h3>${dagItems.length?barChart(dagItems,'Behandlede brukere per dag'):'<div class="empty">Ingen brukere behandlet ennå.</div>'}</section>
       <section class="rap-sec rap-wide"><h3 class="rap-h">Tid per bruker, per avdeling</h3>${tidBars}</section>
+      ${naBars}
     </div>
     <h3 class="rap-h rap-detail">Detaljer per avdeling</h3>
     <div class="tbl-wrap"><table class="rap-tbl"><thead><tr><th>Avdeling</th><th class="r">Brukere</th><th class="r">Ferdig</th><th class="r">Avvik</th><th class="r">Delvis</th><th class="r">Gjenstår</th><th class="r">Behandlet</th><th class="r">Ansatte</th><th class="r">Tid snitt</th><th class="r">Median</th><th class="r">Samlet</th></tr></thead>
@@ -1522,7 +1543,7 @@ const logTime = ms=>new Date(ms).toLocaleString('nb-NO',{day:'2-digit',month:'2-
 function logDesc(l){
   const d = l.detaljer; if (!d) return '';
   if (d.feil) return d.feil;
-  if (l.handling==='sjekkliste endret'){ const it = checklist().find(x=>x.id===d.punkt); return `«${it?it.tekst:d.punkt}» ${d.på?'krysset av':'fjernet'}`; }
+  if (l.handling==='sjekkliste endret'){ const it = checklist().find(x=>x.id===d.punkt); return `«${it?it.tekst:d.punkt}» ${d.på==='na'?'markert ikke aktuelt':d.på?'krysset av':'fjernet'}`; }
   if (l.handling==='avvik') return d.notat ? '«'+d.notat+'»' : '';
   if (l.handling==='overtatt') return d.fra ? 'overtok fra '+name(d.fra) : '';
   if (l.handling==='frigjort') return d.fra ? 'fra '+name(d.fra)+(d.siden?' (reservert '+timeStr(d.siden)+')':'') : '';
@@ -1547,11 +1568,11 @@ function doneCard(){
   const pageRows = all.slice((S.doneSide-1)*DONE_PAGE, S.doneSide*DONE_PAGE);
   const who = [...new Set([...S.data.values()].filter(d=>d.doneBy).map(d=>d.doneBy))].sort((a,b)=>name(a).localeCompare(name(b),'nb'));
   const tr = d=>{
-    const hit = items.filter(i=>d.sjekk?.[i.id]), miss = items.filter(i=>!d.sjekk?.[i.id]);
+    const hit = items.filter(i=>d.sjekk?.[i.id]), miss = items.filter(i=>!d.sjekk?.[i.id]), na = items.filter(i=>d.sjekk?.[i.id]==='na'), ok = hit.filter(i=>d.sjekk[i.id]!=='na');
     return `<tr data-key="done-${d.id}">
       <td><span class="num" style="font-weight:600">${esc(d.epjId)}</span><div class="rsub">${esc(avdName(d.avd))}</div></td>
       <td>${badge(d.status)}</td>
-      <td style="white-space:normal;min-width:200px"><b style="font-weight:600">${hit.length}/${items.length}</b>${hit.length?`<div class="rsub">✓ ${hit.map(i=>esc(i.tekst)).join(', ')}</div>`:''}${miss.length?`<div class="rsub">Ikke krysset av: ${miss.map(i=>esc(i.tekst)).join(', ')}</div>`:''}</td>
+      <td style="white-space:normal;min-width:200px"><b style="font-weight:600">${hit.length}/${items.length}</b>${ok.length?`<div class="rsub">✓ ${ok.map(i=>esc(i.tekst)).join(', ')}</div>`:''}${na.length?`<div class="rsub">Ikke aktuelt: ${na.map(i=>esc(i.tekst)).join(', ')}</div>`:''}${miss.length?`<div class="rsub">Ikke krysset av: ${miss.map(i=>esc(i.tekst)).join(', ')}</div>`:''}</td>
       <td style="white-space:pre-wrap;min-width:180px;max-width:360px">${d.notat?esc(d.notat):'<span class="rsub">–</span>'}</td>
       <td>${esc(name(d.doneBy)||'Ukjent')}<div class="rsub">${esc(d.doneAt?logTime(d.doneAt):'')}</div></td>
       <td><button class="btn sm ghost" data-act="reopenAdm" data-reopen="${d.id}">Legg tilbake</button></td></tr>`;
@@ -1791,7 +1812,7 @@ async function downloadMigreringsliste(){
     const T = ms=>ms?new Date(ms).toLocaleString('nb-NO',{dateStyle:'short',timeStyle:'short'}):'';
     const S_ = v=>({t:'s', v:String(v??'')});
     const head = (medAvd)=>[...(medAvd?['Avdeling']:[]), 'EPJ-ID', 'Status', 'Behandlet / reservert av', 'Tidspunkt', ...l.sjekkliste.map(i=>`${i.nr}. ${i.tekst}`), 'Mangler sjekkpunkt', 'Notat / avvik', 'Utført manuelt av', 'Dato'];
-    const line = (r, medAvd)=>[...(medAvd?[r.avdeling]:[]), r.epjId, r.status, r.hvem, T(r.tidspunkt), ...r.sjekk.map((v,i)=>v?('✓'+(r.sjekkAv[i]?' '+r.sjekkAv[i]:'')):'☐'), r.mangler.join(', '), r.notat, '', ''];
+    const line = (r, medAvd)=>[...(medAvd?[r.avdeling]:[]), r.epjId, r.status, r.hvem, T(r.tidspunkt), ...r.sjekk.map((v,i)=>v?((v==='na'?'Ikke aktuelt':'✓')+(r.sjekkAv[i]?' '+r.sjekkAv[i]:'')):'☐'), r.mangler.join(', '), r.notat, '', ''];
     const sheet = (rows, medAvd)=>{
       const ws = XLSX.utils.aoa_to_sheet([head(medAvd), ...rows.map(r=>line(r,medAvd).map(S_))]);
       ws['!cols'] = [...(medAvd?[{wch:24}]:[]), {wch:14},{wch:13},{wch:20},{wch:15}, ...l.sjekkliste.map(()=>({wch:14})), {wch:14},{wch:40},{wch:18},{wch:11}];
@@ -2219,6 +2240,7 @@ const ACT = {
     closeCur(); render(); window.scrollTo({top:0});
   },
   check: t=>toggleCheck(t.dataset.k),
+  ckNa: t=>toggleNa(t.dataset.k),
   ckInfo: t=>{ S.infoOpen = S.infoOpen===t.dataset.k ? null : t.dataset.k; render(); },
   ckInfoClose: ()=>{ const k = S.infoOpen; S.infoOpen = null; render(); document.querySelector(`[data-act="ckInfo"][data-k="${CSS.escape(k||'')}"]`)?.focus(); },
   done: ()=>finish('ferdig'),

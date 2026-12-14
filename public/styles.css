@@ -624,6 +624,7 @@ tr.fill td{border:0;visibility:hidden}
 .hb-t .bar{height:12px;gap:2px}
 .hb-v{white-space:nowrap;text-align:right;min-width:92px}
 .hb-acc{background:var(--accent-strong)}
+.hb-na{background:var(--ink-3)}
 .bar-rel{background:transparent}
 .rap-detail{margin-top:26px;padding-top:14px;border-top:1px solid var(--line)}
 .rap-h4{font-size:14px;margin:14px 0 6px;color:var(--ink-2)}
@@ -726,3 +727,13 @@ a.om-chip:hover{background:var(--accent-soft)}
 .kg-acts{display:flex;gap:6px;align-items:center;flex:none}
 .kg-acts .iconbtn{width:40px;height:40px}
 @media (max-width:600px){.kg-row{flex-direction:column}.kg-acts{align-self:flex-end}}
+/* «Ikke aktuelt» på et sjekkpunkt: diskret knapp ved siden av punktet, punktet blir gråtonet og overstreket */
+.ckna{flex:none;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;color:var(--ink-3);background:transparent;transition:background .15s,color .15s}
+.ckna svg{width:20px;height:20px}
+.ckna:hover{background:var(--surface-2);color:var(--ink-2)}
+.ckna.on{background:var(--surface-2);color:var(--ink-2)}
+.ckna:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.check.na .box{background:var(--surface-2);border-color:var(--ink-3);border-style:dashed}
+.check.na .box svg{opacity:1;color:var(--ink-2)}
+.check.na .t{color:var(--ink-3);text-decoration:line-through;text-decoration-color:var(--ink-3)}
+.check.na .who{text-decoration:none;display:inline-block;margin-top:4px;padding:1px 8px;border-radius:999px;background:var(--surface-2);color:var(--ink-2);font-size:12px;font-weight:600;letter-spacing:.01em}

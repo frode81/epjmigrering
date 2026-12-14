@@ -14,7 +14,8 @@
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "build": "node scripts/build-assets.js",
     "cf:dev": "wrangler d1 migrations apply DB --local && wrangler dev",
-    "cf:deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote"
+    "cf:deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote",
+    "prepare": "node scripts/install-hooks.js"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.8",

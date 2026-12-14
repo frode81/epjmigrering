@@ -2014,7 +2014,7 @@ function omCard(){
       <div class="om-chips">
         <span class="om-chip"><span class="k">Utviklet av</span>Frode Røste</span>
         <a class="om-chip" href="https://github.com/frode81/epjmigrering" target="_blank" rel="noopener noreferrer"><span class="k">Kildekode</span>GitHub ↗</a>
-        <span class="om-chip"><span class="k">Lisens</span>MIT, åpen kildekode</span>
+        <span class="om-chip"><span class="k">Lisens</span>EUPL-1.2, åpen kildekode</span>
         <span class="om-chip"><span class="k">Demo</span>Cloudflare Workers</span>
       </div>
     </div>

@@ -13,3 +13,9 @@ nokkel.txt
 
 # macOS-metadata
 .DS_Store
+
+# Hemmeligheter og miljøfiler
+.env
+.env.*
+*.pem
+*.key

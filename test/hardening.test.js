@@ -2,6 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
 import { LoginLimiter, ipScope } from '../server/auth.js';
+import { parseIpMax } from '../server/app.js';
 import { startApp } from './helpers.js';
 
 let t, base;
@@ -190,5 +191,33 @@ test('innloggingsbegrensningen: IPv6 telles per /64', async () => {
   const lim = new LoginLimiter(db, 10, 15 * 60e3, 20000, 3);
   for (let i = 1; i <= 3; i++) assert.equal(await lim.take(`2001:db8:1:2::${i}`, 'x' + i), true);
   assert.equal(await lim.take('2001:db8:1:2::99', 'y'), false); // ny adresse i samme /64 hjelper ikke
+  db.close();
+});
+
+test('LOGIN_IP_MAX: grensen per IP kan justeres, og ugyldig verdi stopper oppstart', async () => {
+  assert.equal(parseIpMax(undefined), 100);
+  assert.equal(parseIpMax(''), 100);
+  assert.equal(parseIpMax(' 1000 '), 1000);
+  for (const v of ['abc', '5', '1.5', '-1', '100001']) assert.throws(() => parseIpMax(v), /LOGIN_IP_MAX/);
+  // Gjennom appen: med grense 12 stoppes det 13. feilforsøket fra samme IP, selv med nye brukernavn hver gang
+  const db = openDb(':memory:');
+  const t = await startApp(db, { loginIpMax: '12' });
+  const login = (u) => fetch(t.base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: u, password: 'feil' }) }).then((r) => r.status);
+  const st = [];
+  for (let i = 0; i < 13; i++) st.push(await login('ukjent' + i));
+  assert.deepEqual(st, [...Array(12).fill(401), 429]);
+  t.close(); db.close();
+  await assert.rejects(startApp(openDb(':memory:'), { loginIpMax: 'mange' }), /LOGIN_IP_MAX/);
+});
+
+test('innloggingsbegrensningen: avviste forsøk teller ikke, så en topp med samtidige innlogginger fra én IP går over', async () => {
+  const db = openDb(':memory:');
+  const lim = new LoginLimiter(db, 10, 15 * 60e3, 20000, 3);
+  // Tre innlogginger pågår samtidig (passordet sjekkes), og ti til fra samme IP avvises imens
+  for (let i = 0; i < 3; i++) assert.equal(await lim.take('10.0.0.9', 'u' + i), true);
+  for (let i = 0; i < 10; i++) assert.equal(await lim.take('10.0.0.9', 'v' + i), false);
+  // De tre lykkes. Da er telleren tilbake på null, og de som ble avvist, kommer inn med en gang
+  for (let i = 0; i < 3; i++) await lim.ok('10.0.0.9', 'u' + i);
+  for (let i = 0; i < 3; i++) assert.equal(await lim.take('10.0.0.9', 'v' + i), true);
   db.close();
 });

@@ -403,7 +403,7 @@ oversikten live uten innlogging.
 
 ## Konfigurasjon
 
-Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`, `TZ` under `vars` i `wrangler.jsonc` og `DATA_KEY` som secret):
+Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`, `LOGIN_IP_MAX`, `TZ` under `vars` i `wrangler.jsonc` og `DATA_KEY` som secret):
 
 | Variabel | Standard | Beskrivelse |
 |---|---|---|
@@ -415,6 +415,7 @@ Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`
 | `ALLOW_IPS` | – | Kommaseparert liste med IP-er/nettverk (f.eks. `192.168.0.0/16,10.0.0.5`). Alle andre får 404 på hele appen |
 | `DATA_KEY` | – | Nøkkel (32 byte, base64 eller 64 hex-tegn) som krypterer notater og historikk i databasen. Lag en med `openssl rand -base64 32`. Se [Kryptering av notater](#kryptering-av-notater) |
 | `DATA_KEY_FILE` | – | Som `DATA_KEY`, men leser nøkkelen fra en fil (f.eks. Docker secret) |
+| `LOGIN_IP_MAX` | `100` | Maks innloggingsforsøk som feiler fra én IP per 15 min, uansett brukernavn (10–100000). Øk den, f.eks. til `1000`, når alle medarbeiderne når appen gjennom samme IP (NAT eller proxy). Se [Mange brukere samtidig](#mange-brukere-samtidig) |
 | `TZ` | systemets (Docker: `Europe/Oslo`) | Tidssone for tidspunkt i CSV-eksporten |
 
 `ALLOW_IPS` settes på serveren og ikke i appen, så en feil rettes ved å endre variabelen og
@@ -425,6 +426,32 @@ serveren selv, og den svarer bare «ok».
 > Sett den bare når en proxy overskriver headeren, og la den være av når appen står åpent på nettet.
 > Er den satt feil, kan angripere omgå både IP-begrensningene og innloggingsbegrensningen.
 > Er den ikke satt bak en proxy, ser appen proxyens adresse, og IP-visning og begrensninger blir feil.
+
+## Mange brukere samtidig
+
+- **Ingen får samme bruker:** «Hent neste» reserverer med én atomisk setning i databasen. Én aktiv reservasjon per person.
+- **Ingen overskriver hverandre:** hver lagring sjekker radens versjon (`updated_at`) og prøver på nytt ved samtidige
+  endringer («compare-and-set»). Det virker likt i SQLite og D1.
+- **Innlogging:** hver innlogging koster en scrypt-beregning (ca. 50 ms CPU). Forsøk som pågår, teller mot grensen per IP
+  til de er ferdige. Sitter alle bak samme IP og mange logger inn i samme sekund, kan noen få «For mange forsøk», men de
+  kommer inn ved neste forsøk. Sett `LOGIN_IP_MAX=1000` hvis alle deler én IP.
+- **Docker kjører i én prosess.** Ikke start flere kopier mot samme SQLite-fil.
+
+**Lasttest** (`npm run lasttest`, valg `--medarbeidere`, `--brukere` og `--ip-max`): starter `server/index.js` mot en
+ny SQLite-fil, logger inn alle samtidig fra samme IP, åpner live-forbindelser for alle og lar dem migrere uten pause til
+køen er tom (alle punkter, to-person-regelen og Ferdig). Den sjekker at ingen bruker ble ferdigstilt to ganger, at ingen
+avkrysning gikk tapt og at ingen hadde mer enn én reservasjon. Resultat 2026-12-14 (4 kjerner, 200 medarbeidere, 2000 brukere):
+
+| | |
+|---|---|
+| Innlogging, alle 200 samtidig | `LOGIN_IP_MAX=100`: 128 inn med en gang, resten ved neste forsøk. `LOGIN_IP_MAX=1000`: alle inn på 1,8 s |
+| Gjennomstrømning | ca. 460 API-kall/s, 2000 brukere ferdig på 49 s |
+| Svartid (median / p95) | ca. 0,4 s / 0,6 s, med 200 som klikker uten pause |
+| Kontroller | ingen dobbeltbehandling, ingen tapte avkrysninger, maks én reservasjon per person |
+
+Testen er mye hardere enn virkeligheten: en medarbeider lagrer kanskje hvert 10.–30. sekund, mens testen gjør det
+hele tiden. 200 ekte medarbeidere gir rundt 10–20 kall/s. Mest CPU går med til live-oppdateringene, fordi hver endring
+sendes til alle åpne nettlesere.
 
 ## Sikkerhet
 
@@ -437,7 +464,7 @@ enheter som er godkjent for dette.
 - Sesjoner er tilfeldige 256-bit tokens i en `HttpOnly`, `SameSite=Lax` cookie (med `COOKIE_SECURE=1` også `Secure`, og cookien heter da `__Host-epjmig_sid`, som nettleseren bare godtar fra nøyaktig dette nettstedet; ved bytte til HTTPS må alle logge inn på nytt). Bare **SHA-256 av tokenet** lagres i databasen. De varer 14 dager med glidende utløp, og et nytt token utstedes ved hver innlogging.
 - Deaktivering eller nytt passord logger kontoen ut på alle enheter umiddelbart og avslutter åpne live-forbindelser. Når du bytter eget passord, logges de andre enhetene ut.
 - **Engangslenke/QR for innlogging:** 256-bit token, virker én gang, utløper etter 24 timer, erstattes av en ny lenke og slettes ved deaktivering eller nytt passord. Tokenet ligger i URL-fragmentet (`#inn=…`) som aldri sendes til serveren, fjernes fra adressefeltet med en gang, og bare SHA-256 av det lagres. QR-koden lages i nettleseren.
-- Begrensning av forsøk (lagret i databasen) for innlogging, innloggingslenker, bytte av passord og skjermlenker: maks 10 feil per IP og brukernavn, og maks 100 feil per IP uansett brukernavn (IPv6 telles per /64), per 15 minutter. Vellykkede forsøk teller ikke. Brukernavnet normaliseres (mellomrom og store/små bokstaver) før det telles. Tabellen har en øvre grense på 20 000 rader. Når den er full, lages det ingen nye rader per brukernavn, men grensen per IP gjelder fortsatt, så ingen kan stenge andre ute ved å fylle tabellen.
+- Begrensning av forsøk (lagret i databasen) for innlogging, innloggingslenker, bytte av passord og skjermlenker: maks 10 feil per IP og brukernavn, og maks 100 feil per IP uansett brukernavn (`LOGIN_IP_MAX`; IPv6 telles per /64), per 15 minutter. Vellykkede forsøk og forsøk som avvises av grensen, teller ikke. Brukernavnet normaliseres (mellomrom og store/små bokstaver) før det telles. Tabellen har en øvre grense på 20 000 rader. Når den er full, lages det ingen nye rader per brukernavn, men grensen per IP gjelder fortsatt, så ingen kan stenge andre ute ved å fylle tabellen.
 
 ### Kryptering av notater
 Sett `DATA_KEY` (eller `DATA_KEY_FILE`) så krypteres **notater, historikkdetaljer og skjermlenkene** i databasen med
@@ -482,7 +509,7 @@ for å få sikkerhetsoppdateringer i Node og basisimaget.
 
 ### Kjente begrensninger
 - Ingen tofaktorinnlogging. Beskytt appen med nettverkstilgang (`ALLOW_IPS`, VPN eller brannmur) hvis den skal nås utenfor interne nett.
-- Innloggingsbegrensningen (10 feil per IP/brukernavn og 100 per IP per 15 min) ligger i databasen, så den gjelder også etter omstart og på tvers av Cloudflare-instanser. Deler mange en offentlig IP (NAT), deler de også grensen per IP.
+- Innloggingsbegrensningen (10 feil per IP/brukernavn og 100 per IP per 15 min) ligger i databasen, så den gjelder også etter omstart og på tvers av Cloudflare-instanser. Deler mange en offentlig IP (NAT), deler de også grensen per IP. Øk da `LOGIN_IP_MAX`.
 - Notater lagres i klartekst hvis `DATA_KEY` ikke er satt (se Kryptering av notater). EPJ-ID-er og status lagres alltid i klartekst. Bruk diskkryptering på serveren/volumet.
 - En sikkerhetskopi inneholder passord-hasher og notater (krypterte hvis `DATA_KEY` er satt). Behandle den som sensitiv.
 - Førstegangsoppsettet er åpent til første koordinator er opprettet.
@@ -527,6 +554,7 @@ sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
 ```bash
 npm run dev      # Docker/Node: restarter ved filendringer
 npm test         # alle tester (node:test) mot en database i minnet, ca. 3 sekunder
+npm run lasttest # 200 medarbeidere migrerer 2000 brukere samtidig, ca. 1 minutt (se under)
 npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
 ```
 
@@ -549,6 +577,7 @@ public/
 migrations/  database-skjema (brukes av både D1 og SQLite)
 scripts/build-assets.js   samler statiske filer for Cloudflare
 scripts/install-hooks.js  aktiverer .githooks/ ved npm install
+scripts/lasttest.js       lasttest med mange samtidige medarbeidere
 vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
 .githooks/pre-commit      kjører npm test før hver commit

@@ -353,7 +353,7 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), med grafer for fremdrift, behandlet per dag og tid per
   avdeling, og antall «Ikke aktuelt» per sjekkpunkt (vises når noe er markert). Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.
   Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
-- **Om appen:** **Admin → Om appen** viser kort hvordan appen er bygget, hvem som har utviklet den, lenke til kildekoden
+- **Om appen:** **Admin → Om appen** viser kort hvordan appen er bygget, hvem som har utviklet den, lenke til kildekoden, lisens (MIT)
   og hva kommunens IKT må gjøre før appen tas i bruk (gjennomgang av koden, testing, ROS-analyse, HTTPS og nettverkstilgang).
 
 ## Roller
@@ -597,3 +597,7 @@ test/
   utlopt.test.js          utløpt reservasjon
   ikke-aktuelt.test.js    «Ikke aktuelt» på sjekkpunkt: ferdigstilling, to-person-regelen, angre, rapport og lister
 ```
+
+## Lisens
+
+MIT. Se [LICENSE](LICENSE). Andre kommuner og virksomheter kan fritt bruke, endre og dele koden, så lenge lisensteksten følger med.

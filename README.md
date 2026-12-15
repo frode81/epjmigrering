@@ -623,10 +623,26 @@ sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
 npm run dev      # Docker/Node: restarter ved filendringer
 npm test         # alle tester (node:test) mot en database i minnet, ca. 3 sekunder
 npm run lasttest # 200 medarbeidere migrerer 2000 brukere samtidig, ca. 1 minutt (se under)
+npm run e2e      # nettlesertester av brukerflyten (Playwright/Chromium), ca. 1 minutt (se under)
 npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
 ```
 
-**Automatiske tester:** `npm install` aktiverer en pre-commit-hook (`.githooks/pre-commit`) som kjører `npm test` før hver commit og stopper commiten hvis noe feiler. Hopp over i nødsfall med `git commit --no-verify`. GitHub Actions (`.github/workflows/test.yml`) kjører `npm ci`, `npm test` og `npm audit` på hver push til `main` og hver PR.
+**Nettlesertester (e2e):** `e2e/*.e2e.js` klikker seg gjennom appen i en ekte nettleser, med fiktive data: innlogging og
+bytte av startpassord, Hent neste, sjekkliste, Ikke aktuelt med Angre, Ferdig, Avvik, Delvis ferdig og køen «Delvise»,
+Angre etter Ferdig, Legg tilbake, to-person-regelen, instruksjon, utløpt reservasjon, leser, to medarbeidere samtidig og
+koordinatorens oppsett, import, kontoer, avvik med kvittering, kunngjøringer, Ferdige, rapport, sjekkliste, «Pågår nå»,
+infoskjerm, eksport, logg og innloggingslenke. `e2e/samtidig.e2e.js` lar 30 medarbeidere (`E2E_SAMTIDIGE=50` for flere)
+migrere samtidig i hver sin nettleser mens koordinatoren følger med, og sjekker at ingen bruker behandles to ganger, at
+ingen registrering går tapt og at API-et svarer raskt (95 % under 2 s). Testene feiler også ved JavaScript-feil i nettleseren og 5xx-svar. Krever
+Playwright (`npm i --no-save playwright && npx playwright install chromium`); uten den hoppes testene over.
+
+- Standard: hver testfil starter `server/index.js` mot en ny SQLite-fil.
+- Mot en server som allerede kjører, f.eks. Docker-containeren eller `wrangler dev`:
+  `E2E_BASE_URL=http://localhost:3000 npm run e2e`. Databasen må være tom eller brukt av e2e før (hver kjøring lager egne
+  avdelinger og kontoer med et unikt merke). Koordinatoren heter `e2e-koordinator`. **Kjør aldri mot produksjon.**
+- Skjermbilder av testene som feiler, lagres i `e2e/resultater/`.
+
+**Automatiske tester:** `npm install` aktiverer en pre-commit-hook (`.githooks/pre-commit`) som kjører `npm test` før hver commit og stopper commiten hvis noe feiler. Hopp over i nødsfall med `git commit --no-verify`. GitHub Actions (`.github/workflows/test.yml`) kjører `npm ci`, `npm test` og `npm audit` på hver push til `main` og hver PR, og nettlesertestene i en egen jobb.
 
 ```
 server/
@@ -646,10 +662,11 @@ migrations/  database-skjema (brukes av både D1 og SQLite)
 scripts/build-assets.js   samler statiske filer for Cloudflare
 scripts/install-hooks.js  aktiverer .githooks/ ved npm install
 scripts/lasttest.js       lasttest med mange samtidige medarbeidere
+e2e/                      nettlesertester (Playwright): medarbeider, koordinator, samtidig (mange nettlesere), lib.js
 vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
 .githooks/pre-commit      kjører npm test før hver commit
-.github/workflows/        GitHub Actions: npm ci, npm test og npm audit
+.github/workflows/        GitHub Actions: npm ci, npm test, npm audit og nettlesertester
 test/
   helpers.js              starter appen mot en database i minnet
   api.test.js             hovedflyten: oppsett, kontoer, import, reservasjon, sjekkliste, logg, eksport, skjermer, sikkerhetshoder

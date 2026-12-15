@@ -7,7 +7,7 @@ import { ipAllowed } from './ip.js';
 /* Skjermlenke (uten innlogging) får bare anonymiserte data: ingen EPJ-ID, notat eller sjekkliste,
    og medarbeidere vises bare med initialer («KN»). */
 export const shortName = (n) => { const p = String(n || '').trim().split(/\s+/).filter(Boolean); return p.length ? [p[0], p.length > 1 ? p[p.length - 1] : ''].map((w) => (w ? Array.from(w)[0].toUpperCase() : '')).join('') : ''; };
-export const screenRow = (r) => (r.deleted ? r : { id: r.id, avd: r.avd, status: r.status, claimBy: r.claimBy, claimUntil: r.claimUntil, doneBy: r.doneBy, doneAt: r.doneAt, tid: r.tid, v: r.v });
+export const screenRow = (r) => (r.deleted ? r : { id: r.id, avd: r.avd, status: r.status, claimBy: r.claimBy, claimUntil: r.claimUntil, doneBy: r.doneBy, doneAt: r.doneAt, tid: r.tid, kvittert: r.kvittert ? true : null, v: r.v }); // kvittert: bare om avviket er kvittert ut, ikke hvem eller kommentaren
 export const screenUsers = (users) => users.map((u) => ({ id: u.id, name: shortName(u.name) }));
 
 function toScreen(msg) {

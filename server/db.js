@@ -85,14 +85,21 @@ export function openDb(file) {
     },
     /** Fjern gammel klartekst som ellers blir liggende i ubrukte sider og loggfila (WAL), etter at kryptering er slått på. */
     async scrub() { try { raw.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;'); } catch { /* best effort */ } },
-    /** Hel SQLite-fil. Økter, ubrukte innloggingslenker og skjermlenker fjernes fra kopien (de gir tilgang). */
+    /**
+     * Skriver en hel, konsistent kopi til `file` (som ikke kan finnes fra før) mens appen kjører.
+     * Økter, ubrukte innloggingslenker, skjermlenker og innloggingsbegrensninger fjernes fra kopien (de gir tilgang).
+     */
+    backupTo(file) {
+      raw.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+      const copy = new DatabaseSync(file);
+      try { copy.exec('DELETE FROM sessions; DELETE FROM login_tokens; DELETE FROM screens; DELETE FROM rate_limits;'); copy.exec('VACUUM'); } finally { copy.close(); }
+    },
+    /** Hel SQLite-fil til nedlasting (se backupTo). */
     async backup() {
       const dir = mkdtempSync(join(tmpdir(), 'epj-backup-'));
       const f = join(dir, 'backup.sqlite');
       try {
-        raw.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
-        const copy = new DatabaseSync(f);
-        try { copy.exec('DELETE FROM sessions; DELETE FROM login_tokens; DELETE FROM screens; DELETE FROM rate_limits;'); copy.exec('VACUUM'); } finally { copy.close(); }
+        this.backupTo(f);
         return { body: readFileSync(f), type: 'application/vnd.sqlite3', ext: 'sqlite' };
       } finally { rmSync(dir, { recursive: true, force: true }); }
     },

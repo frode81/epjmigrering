@@ -309,7 +309,7 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 /* ---------- overlays ---------- */
 .toast{position:fixed;left:50%;bottom:calc(152px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);z-index:80;background:var(--ink);color:var(--plane);padding:12px 14px 12px 18px;border-radius:var(--r);font-size:14px;font-weight:500;display:flex;align-items:center;gap:14px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:calc(100% - 32px);box-shadow:var(--shadow-pop)}
 .toast.on{opacity:1;transform:translateX(-50%)}
-.toast button{pointer-events:auto}
+.toast.on button{pointer-events:auto} /* bare når meldingen vises: en skjult «Angre» skal ikke kunne trykkes */
 .toast button{color:inherit;text-decoration:underline;text-underline-offset:3px;font-weight:600;padding:6px 8px}
 @media (min-width:900px){.toast{bottom:28px}}
 .modal-bg{position:fixed;inset:0;z-index:70;background:rgba(14,19,25,.5);display:flex;align-items:flex-end;justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom));animation:bgIn .2s ease}

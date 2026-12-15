@@ -737,3 +737,11 @@ a.om-chip:hover{background:var(--accent-soft)}
 .check.na .box svg{opacity:1;color:var(--ink-2)}
 .check.na .t{color:var(--ink-3);text-decoration:line-through;text-decoration-color:var(--ink-3)}
 .check.na .who{text-decoration:none;display:inline-block;margin-top:4px;padding:1px 8px;border-radius:999px;background:var(--surface-2);color:var(--ink-2);font-size:12px;font-weight:600;letter-spacing:.01em}
+
+/* Antall åpne avvik ved Admin i menyen og på fanen Avvik */
+.navcnt{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;font-weight:700;line-height:1;margin-left:6px}
+.bnav a{position:relative}
+.bnav a .navcnt{position:absolute;top:2px;left:calc(50% + 6px);margin:0}
+.avv-notat{white-space:pre-wrap;padding:10px 12px;border-radius:var(--r-sm);background:var(--warn-soft);color:var(--warn-ink);font-size:14px;line-height:1.5}
+.avv-log{list-style:none;margin:0;padding:0;font-size:13px;display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto}
+.ckedit-b .infobox{margin:0 0 12px}

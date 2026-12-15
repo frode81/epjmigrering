@@ -619,7 +619,9 @@ npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
 bytte av startpassord, Hent neste, sjekkliste, Ikke aktuelt med Angre, Ferdig, Avvik, Delvis ferdig og køen «Delvise»,
 Angre etter Ferdig, Legg tilbake, to-person-regelen, instruksjon, utløpt reservasjon, leser, to medarbeidere samtidig og
 koordinatorens oppsett, import, kontoer, avvik med kvittering, kunngjøringer, Ferdige, rapport, sjekkliste, «Pågår nå»,
-infoskjerm, eksport, logg og innloggingslenke. Testene feiler også ved JavaScript-feil i nettleseren og 5xx-svar. Krever
+infoskjerm, eksport, logg og innloggingslenke. `e2e/samtidig.e2e.js` lar 30 medarbeidere (`E2E_SAMTIDIGE=50` for flere)
+migrere samtidig i hver sin nettleser mens koordinatoren følger med, og sjekker at ingen bruker behandles to ganger, at
+ingen registrering går tapt og at API-et svarer raskt (95 % under 2 s). Testene feiler også ved JavaScript-feil i nettleseren og 5xx-svar. Krever
 Playwright (`npm i --no-save playwright && npx playwright install chromium`); uten den hoppes testene over.
 
 - Standard: hver testfil starter `server/index.js` mot en ny SQLite-fil.
@@ -648,7 +650,7 @@ migrations/  database-skjema (brukes av både D1 og SQLite)
 scripts/build-assets.js   samler statiske filer for Cloudflare
 scripts/install-hooks.js  aktiverer .githooks/ ved npm install
 scripts/lasttest.js       lasttest med mange samtidige medarbeidere
-e2e/                      nettlesertester (Playwright): medarbeider.e2e.js, koordinator.e2e.js, lib.js
+e2e/                      nettlesertester (Playwright): medarbeider, koordinator, samtidig (mange nettlesere), lib.js
 vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
 .githooks/pre-commit      kjører npm test før hver commit

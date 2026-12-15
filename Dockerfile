@@ -10,7 +10,7 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY server ./server
 COPY migrations ./migrations
 COPY public ./public
-RUN mkdir -p /data && chown node:node /data
+RUN mkdir -p /data /backup && chown node:node /data /backup
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

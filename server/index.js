@@ -6,6 +6,7 @@ import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { HubCore } from './hub.js';
 import { staticFiles } from './static.js';
+import { backupConfig, startAutoBackup } from './autobackup.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -13,7 +14,7 @@ const DB_FILE = process.env.DB_FILE || './data/epj-migrering.sqlite';
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const loopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 
-let db, app, server;
+let db, app, server, stopBackup = () => {};
 try {
   const dataKey = process.env.DATA_KEY_FILE ? readFileSync(process.env.DATA_KEY_FILE, 'utf8') : process.env.DATA_KEY;
   db = openDb(DB_FILE);
@@ -30,6 +31,8 @@ try {
     loginIpMax: process.env.LOGIN_IP_MAX,
     tz: process.env.TZ || 'Europe/Oslo',
   });
+  const backup = backupConfig();
+  if (backup) stopBackup = startAutoBackup(db, backup);
 } catch (e) { console.error('Kan ikke starte: ' + e.message); process.exit(1); }
 
 server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, () => {
@@ -38,6 +41,7 @@ server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, () => {
 });
 
 function shutdown() {
+  stopBackup();
   app.close();
   server.close(() => { db.close(); process.exit(0); });
   server.closeAllConnections?.();

@@ -873,6 +873,8 @@ function buildCelebration(status, d, id){
 let celebrateT = null;
 function startCelebration(c){
   S.celebrate = c; clearTimeout(celebrateT);
+  // En gammel melding (f.eks. «Ikke aktuelt … Angre» for brukeren som nettopp ble ferdig) skal ikke ligge over knappene i bekreftelsen.
+  clearTimeout(toastT); $('#toast').classList.remove('on');
   haptic(c.status==='ferdig' ? [12,60,18] : 25);
   celebrateT = setTimeout(endCelebration, CELEBRATE_MS);
   render();

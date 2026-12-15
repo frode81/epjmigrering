@@ -451,8 +451,12 @@ export async function createApp(db, opts = {}) {
     const now = Date.now();
     const scope = avd == null ? '' : ' AND avd_id = ?';
     const args = avd == null ? [] : [avd];
-    // Har jeg allerede en aktiv reservasjon i utvalget? Fortsett på den.
-    const mine = await db.get(`SELECT * FROM brukere WHERE status = 'ny' AND claim_by = ? AND claim_until > ?${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY rad LIMIT 1`,
+    // Har jeg allerede en aktiv reservasjon i utvalget? Fortsett på den. Fra køen «Delvise» gjelder det bare en reservasjon som
+    // selv ble gjenåpnet (fra delvis). En vanlig ny reservasjon, f.eks. den som hentes i bakgrunnen etter «Ferdig», skal ikke
+    // stå i veien: da hentes en delvis, og den nye slippes av releaseOthers under.
+    const fraDelvis = body.status === 'delvis'
+      ? " AND EXISTS (SELECT 1 FROM logg WHERE logg.bruker_id = brukere.id AND logg.user_id = brukere.claim_by AND logg.handling = 'gjenåpnet' AND logg.at >= brukere.claim_at)" : '';
+    const mine = await db.get(`SELECT * FROM brukere WHERE status = 'ny' AND claim_by = ? AND claim_until > ?${scope}${exclude != null ? ' AND id <> ?' : ''}${fraDelvis} ORDER BY rad LIMIT 1`,
       [uid, now, ...args, ...(exclude != null ? [exclude] : [])]);
     if (mine) return c.json({ bruker: rowOut(mine), busy: false });
     // «Delvis ferdige»: hent den som ble delvis ferdig for lengst tid siden og åpne den på nytt for meg, i én setning.

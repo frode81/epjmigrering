@@ -231,7 +231,7 @@ cd epjmigrering
 **2. Lag krypteringsnøkkel (bare første gang)**
 
 ```bash
-openssl rand -base64 32 > nokkel.txt
+[ -f nokkel.txt ] || openssl rand -base64 32 > nokkel.txt   # lager bare ny nøkkel hvis den ikke finnes
 chmod 600 nokkel.txt
 ```
 
@@ -290,6 +290,18 @@ docker stop epj-migrering && docker rm epj-migrering
 - Data i volumet `epj-data` beholdes. Nye databasemigreringer kjøres automatisk ved oppstart.
 - Ta gjerne en sikkerhetskopi først (Admin → Eksport og sikkerhetskopi, se [Backup og gjenoppretting](#backup-og-gjenoppretting)).
 - Rydd bort gamle images ved behov: `docker image prune`.
+
+**Feil: «DATA_KEY passer ikke til databasen»** (containeren restarter hele tiden)
+
+- Volumet `epj-data` har en database fra før, kryptert med en annen nøkkel. Skjer typisk hvis `nokkel.txt` er laget på nytt, eller koden er klonet i en ny mappe.
+- Har du den gamle nøkkelen: legg den i `nokkel.txt`, fjern containeren og kjør `docker run` fra steg 3 igjen.
+- Er det en ny installasjon uten data du trenger (**sletter alt i databasen**):
+
+```bash
+docker rm -f epj-migrering
+docker volume rm epj-data
+# kjør så docker run-kommandoen fra steg 3 på nytt, og opprett koordinator (steg 5)
+```
 
 ## Cloudflare Workers og D1
 

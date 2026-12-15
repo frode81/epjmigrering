@@ -639,6 +639,9 @@ Slås på ved å sette `BACKUP_DIR` (se [Docker](#docker), steg 3). Av som stand
 - **Rydding:** de 48 nyeste kopiene (`BACKUP_KEEP`) og den nyeste fra hver av de siste 30 dagene (`BACKUP_KEEP_DAILY`) beholdes.
   Andre filer i mappa røres ikke.
 - **Feil:** kan ikke mappa skrives til ved oppstart, starter ikke appen (`docker logs epj-migrering` viser feilen).
+  Feilen «unable to open database: /backup/….tmp» betyr at bruker 1000 i containeren ikke kan skrive til mappa:
+  kjør `sudo chown 1000:1000 /srv/epj-backup`. På servere med SELinux (Red Hat, Rocky, Alma …) må volumet i tillegg ha `:z`:
+  `-v /srv/epj-backup:/backup:z`. Sjekk med `ls -ldn /srv/epj-backup` og `getenforce`.
   Feiler en senere kopi (f.eks. full disk), logges det, og appen fortsetter.
 - **Viktig:** ligger mappa på samme disk som Docker-volumet, beskytter kopiene mot feil i appen og sletting, men ikke mot at
   serveren går tapt. La kommunens vanlige filbackup ta med mappa, eller bruk en nettverksdisk. Oppbevar `nokkel.txt`

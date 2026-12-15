@@ -19,3 +19,6 @@ nokkel.txt
 .env.*
 *.pem
 *.key
+
+# Skjermbilder fra nettlesertester som feilet
+/e2e/resultater/

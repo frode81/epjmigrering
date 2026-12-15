@@ -131,6 +131,22 @@ test('delvis ferdig: går ut av køen uten krav om alle punkter, og kan åpnes i
   assert.ok(logg.data.logg.some((l) => l.handling === 'delvis'));
 });
 
+test('«Hent neste» fra Delvise henter en delvis selv om jeg har en vanlig reservasjon (den slippes)', async () => {
+  const a = (await kari('POST', '/api/next', {})).data.bruker;
+  assert.equal((await kari('POST', `/api/brukere/${a.id}/finish`, { status: 'delvis', sjekk: { k1: true } })).status, 200);
+  const ny = (await kari('POST', '/api/next', { exclude: a.id })).data.bruker; // som i appen: neste hentes i bakgrunnen
+  assert.notEqual(ny.id, a.id);
+  // så velger kari køen «Delvise» og trykker «Hent neste»
+  const r = (await kari('POST', '/api/next', { status: 'delvis' })).data.bruker;
+  assert.equal(r.id, a.id, 'den delvise hentes, ikke den nye reservasjonen');
+  assert.equal(r.status, 'ny');
+  const st = (await kari('GET', '/api/state')).data.brukere;
+  assert.equal(st.find((b) => b.id === ny.id).claimBy, null, 'den nye reservasjonen er sluppet');
+  // samme kall igjen fortsetter på den gjenåpnede
+  assert.equal((await kari('POST', '/api/next', { status: 'delvis' })).data.bruker.id, a.id);
+  assert.equal((await kari('POST', `/api/brukere/${a.id}/release`, {})).status, 200);
+});
+
 test('sjekkliste, notat og ferdig/avvik', async () => {
   const cur = (await kari('POST', '/api/next', {})).data.bruker;
   let r = await kari('PATCH', `/api/brukere/${cur.id}`, { sjekk: { k1: true, k2: true } });

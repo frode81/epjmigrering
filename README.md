@@ -44,8 +44,10 @@ stateDiagram-v2
     Pågår --> Ferdig: Ferdig
     Pågår --> Avvik: Avvik (notat påkrevd)
     Avvik --> Gjenstår: Gjenåpne
+    Avvik --> Kvittert: Koordinator kvitterer ut
+    Kvittert --> Avvik: Angre kvittering
     Ferdig --> [*]
-    Avvik --> [*]
+    Kvittert --> [*]
 ```
 
 En medarbeider reserverer én bruker av gangen. Reservasjonen varer i 60 minutter og kan forlenges.
@@ -114,7 +116,7 @@ erDiagram
     users ||--o{ kunngjoringer : "skriver"
 
     avdelinger { int id string navn }
-    brukere { int id string epj_id int avd_id string status string sjekk string sjekk_av string notat int claim_by int claim_at int claim_until int tid_ms int done_by int done_at int rad int updated_at }
+    brukere { int id string epj_id int avd_id string status string sjekk string sjekk_av string notat int claim_by int claim_at int claim_until int tid_ms int done_by int done_at int kvittert_by int kvittert_at string kvittert_notat int rad int updated_at }
     users { int id string username string name string role bool active bool must_change int last_login }
     logg { int id int at int user_id int bruker_id string handling string detaljer string epj_id }
     sessions { string token int user_id int expires_at }
@@ -128,7 +130,7 @@ erDiagram
 
 | Tabell | Innhold |
 |---|---|
-| `brukere` | Én rad per bruker som skal migreres. `status` er `ny`, `ferdig`, `delvis` eller `avvik`. `sjekk` og `sjekk_av` er JSON med avkrysninger (`true`, `false` eller `"na"` = ikke aktuelt) og hvem som kvitterte hvert punkt. `claim_at`/`claim_until` er reservasjonen, og `tid_ms` er samlet behandlingstid |
+| `brukere` | Én rad per bruker som skal migreres. `status` er `ny`, `ferdig`, `delvis` eller `avvik`. `sjekk` og `sjekk_av` er JSON med avkrysninger (`true`, `false` eller `"na"` = ikke aktuelt) og hvem som kvitterte hvert punkt. `claim_at`/`claim_until` er reservasjonen, og `tid_ms` er samlet behandlingstid. `kvittert_by`/`kvittert_at`/`kvittert_notat` er kvitteringen av et avvik (hvem, når, kryptert kommentar); nullstilles når brukeren får ny status |
 | `users` | Kontoer med rolle. `must_change` = 1 betyr at startpassordet må byttes ved neste innlogging |
 | `logg` | Alle handlinger, med EPJ-ID lagret direkte så historikken overlever «Slett alle». Slettes aldri |
 | `settings` | Oppsett som nøkkel/JSON-verdi, f.eks. migreringsnavn, sjekkliste og instruksjoner per punkt |
@@ -140,7 +142,7 @@ erDiagram
 
 Migreringene i `migrations/` bygger skjemaet steg for steg: `0001` grunnskjema, `0002` indekser, `0003` status
 `delvis`, `0004` `sjekk_av`, `0005` tidsbruk (`claim_at`, `tid_ms`), `0006` `must_change`, `0007` indeks på
-`logg.user_id`, `0008` tabellen `bilder` og `0009` tabellen `kunngjoringer`. Hver fil kjøres bare én gang og føres i `schema_migrations`.
+`logg.user_id`, `0008` tabellen `bilder`, `0009` tabellen `kunngjoringer` og `0010` kvittering av avvik (`kvittert_by`, `kvittert_at`, `kvittert_notat`). Hver fil kjøres bare én gang og føres i `schema_migrations`.
 
 Notater og loggdetaljer lagres kryptert. Sesjonstokener og engangslenker lagres bare som
 SHA-256-hash. Infoskjermer får bare anonymiserte data, uten EPJ-ID og notater.
@@ -386,6 +388,13 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   punktene er ikke aktuelt. Lagres som `"na"` i `sjekk` (ingen databaseendring) og logges som «markert ikke aktuelt».
 - **Notat og avvik:** markeres en bruker med notat som «Ferdig», spør appen om notatet gjelder et avvik. «Ferdig, ikke
   avvik» logges.
+- **Avvik (koordinator):** **Admin → Avvik** samler alle brukere som er meldt med avvik, med fanene *Åpne*, *Kvittert ut*
+  og *Alle*. Åpne avvik står eldst først. «Se på og kvitter» åpner avviket med avviksnotat, hvem som meldte det, sjekklisten og
+  historikken. **Kvitter ut** lagrer navnet ditt og tidspunktet, og du kan skrive kort hva som ble gjort (valgfritt, maks 1000 tegn,
+  kryptert med `DATA_KEY`). Brukeren står fortsatt som avvik i statistikken og rapporten, men regnes ikke lenger som åpent.
+  Kvitteringen kan angres, og alt logges. Antall åpne avvik vises som et tall ved **Admin** i menyen og på fanen, og
+  «Avvik til oppfølging» på oversikten viser bare de åpne. Legges brukeren tilbake i køen og meldes med avvik på nytt, må
+  avviket kvitteres på nytt. Infoskjermene får bare vite om et avvik er kvittert, ikke hvem eller kommentaren.
 - **Instruksjoner per sjekkpunkt:** under **Admin → Oppsett** kan hvert punkt få en instruksjonstekst og opptil fire bilder
   (PNG, JPEG eller WebP; skaleres ned i nettleseren og lagres i databasen, maks 600 kB per bilde). Når man migrerer, vises
   et **i**-ikon ved punktet som åpner instruksjonen i en dialogboks. Bilder som ingen punkter bruker, slettes når oppsettet lagres.
@@ -640,6 +649,7 @@ test/
   slett-kontoer.test.js   sletting av ubrukte kontoer
   instruksjoner.test.js   instruksjoner og bilder per sjekkpunkt
   kunngjoringer.test.js   kunngjøringer: tilgang, validering, utløp, live-oppdatering
+  avvik.test.js           kvittering av avvik: tilgang, kryptering, angre, nullstilling ved ny status, infoskjerm
   migreringsliste.test.js manuell migreringsliste (JSON og CSV)
   utlopt.test.js          utløpt reservasjon
   ikke-aktuelt.test.js    «Ikke aktuelt» på sjekkpunkt: ferdigstilling, to-person-regelen, angre, rapport og lister

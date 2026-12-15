@@ -380,7 +380,7 @@ test('infoskjerm: uten innlogging, anonymiserte data, egen lenke per skjerm', as
   const raw = await r.text();
   const d = JSON.parse(raw);
   assert.ok(d.brukere.length > 0);
-  for (const x of d.brukere) assert.deepEqual(Object.keys(x).sort(), ['avd', 'claimBy', 'claimUntil', 'doneAt', 'doneBy', 'id', 'status', 'tid', 'v']);
+  for (const x of d.brukere) assert.deepEqual(Object.keys(x).sort(), ['avd', 'claimBy', 'claimUntil', 'doneAt', 'doneBy', 'id', 'kvittert', 'status', 'tid', 'v']);
   assert.ok(!raw.includes('HEMMELIG-NOTAT-123') && !raw.includes(bruker.epjId));
   assert.ok(!raw.includes('hemmelig123') && !('me' in d));
   assert.ok(d.users.some((u) => u.name === 'KN'), JSON.stringify(d.users)); // «Kari Nordmann» → «KN»

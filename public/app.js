@@ -974,7 +974,7 @@ function migView(){
     const waiting = left > 0 && open.every(n=>checkBlock(d, S.edit, ck, n));
     const mainBtn = waiting
       ? `<button class="btn primary grow" data-act="delvis"><span>Delvis ferdig</span> ${IC.arrow}</button>`
-      : `<button class="btn good grow" data-act="done" ${left?'disabled':''}>${IC.check.replace('stroke-width="3.2"','stroke-width="2.6"')} ${left ? `Ferdig · ${left} igjen` : `Ferdig ${IC.arrow}`}</button>`;
+      : `<button class="btn good grow" data-act="done" ${left?'disabled':''}>${left ? `<span class="btn2"><span>Ferdig</span><small>${left} igjen</small></span>` : `${IC.check.replace('stroke-width="3.2"','stroke-width="2.6"')} Ferdig ${IC.arrow}`}</button>`;
     dock = mine
       ? `<button class="btn warn" data-act="avvik">${IC.flag}<span>Avvik</span></button>
          ${left && !waiting ? `<button class="btn ghost" data-act="delvis" ${any?'':'disabled'}><span>Delvis ferdig</span></button>` : ''}

@@ -95,6 +95,7 @@ flowchart LR
 | Innlogging | `server/auth.js` | Passord (scrypt), sesjoner, engangslenker, innloggingsbegrensning |
 | Kryptering | `server/vault.js` | Notater og loggdetaljer krypteres med AES-256-GCM (`DATA_KEY`) |
 | Database | `server/db.js` / `server/d1.js` | Samme grensesnitt mot SQLite og D1 |
+| Automatisk backup | `server/autobackup.js` | Kopi av SQLite-databasen hver time til `BACKUP_DIR`, med rydding (kun Docker/Node) |
 | Sanntid | `server/hub.js` | Server-Sent Events til alle åpne skjermer og brukere |
 | Skjema | `migrations/*.sql` | Felles databaseskjema for begge driftsformer. Filene kjøres i navnerekkefølge, hver bare én gang |
 | Klient | `public/app.js`, `public/styles.css` | Hele brukergrensesnittet, uten byggesteg for Docker |
@@ -248,6 +249,8 @@ docker build -t epj-migrering .
 docker run -d --name epj-migrering --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -v epj-data:/data \
+  -v /srv/epj-backup:/backup \
+  -e BACKUP_DIR=/backup \
   -e COOKIE_SECURE=1 \
   -e TRUST_PROXY=1 \
   -e LOGIN_IP_MAX=1000 \
@@ -256,6 +259,7 @@ docker run -d --name epj-migrering --restart unless-stopped \
 ```
 
 - `-v epj-data:/data`: SQLite-databasen ligger i Docker-volumet `epj-data`. Uten volum mister du alt når containeren fjernes.
+- `-v /srv/epj-backup:/backup` og `BACKUP_DIR=/backup`: automatisk sikkerhetskopi hver time til mappa `/srv/epj-backup` på serveren. Lag mappa først med `sudo mkdir -p /srv/epj-backup && sudo chown 1000:1000 /srv/epj-backup` (containeren kjører som bruker 1000). Fjern begge linjene for å slå det av. Se [Automatisk backup (Docker)](#automatisk-backup-docker).
 - `-p 127.0.0.1:3000:3000`: bare en proxy på samme maskin når appen. Sett en HTTPS-proxy (Caddy, nginx, Traefik …) foran, se [Driftssjekkliste](#driftssjekkliste).
 - `COOKIE_SECURE=1`: appen nås over HTTPS. Fjern linja bare ved testing over http.
 - `TRUST_PROXY=1`: **bare** når en proxy står foran og overskriver `X-Forwarded-For`. Står appen direkte på nettet, fjern linja, ellers kan hvem som helst forfalske IP-adressen sin.
@@ -290,7 +294,7 @@ docker stop epj-migrering && docker rm epj-migrering
 ```
 
 - Data i volumet `epj-data` beholdes. Nye databasemigreringer kjøres automatisk ved oppstart.
-- Ta gjerne en sikkerhetskopi først (Admin → Eksport og sikkerhetskopi, se [Backup og gjenoppretting](#backup-og-gjenoppretting)).
+- Med automatisk backup tas en kopi hver gang containeren starter. Uten: ta en sikkerhetskopi først (Admin → Eksport og sikkerhetskopi, se [Backup og gjenoppretting](#backup-og-gjenoppretting)).
 - Rydd bort gamle images ved behov: `docker image prune`.
 
 **Feil: «DATA_KEY passer ikke til databasen»** (containeren restarter hele tiden)
@@ -485,6 +489,10 @@ Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`
 | `DATA_KEY_FILE` | – | Som `DATA_KEY`, men leser nøkkelen fra en fil (f.eks. Docker secret) |
 | `LOGIN_IP_MAX` | `100` | Maks innloggingsforsøk som feiler fra én IP per 15 min, uansett brukernavn (10–100000). Øk den, f.eks. til `1000`, når alle medarbeiderne når appen gjennom samme IP (NAT eller proxy). Se [Mange brukere samtidig](#mange-brukere-samtidig) |
 | `TZ` | systemets (Docker: `Europe/Oslo`) | Tidssone for tidspunkt i CSV-eksporten |
+| `BACKUP_DIR` | – (av) | Slår på automatisk sikkerhetskopi til denne mappa (Docker: `/backup`). Kun Docker/Node. Se [Automatisk backup (Docker)](#automatisk-backup-docker) |
+| `BACKUP_INTERVAL_MIN` | `60` | Minutter mellom hver kopi (5–10080) |
+| `BACKUP_KEEP` | `48` | Antall nyeste kopier som beholdes (1–10000) |
+| `BACKUP_KEEP_DAILY` | `30` | I tillegg beholdes den nyeste kopien fra hver av så mange dager bakover (0–3650) |
 
 `ALLOW_IPS` settes på serveren og ikke i appen, så en feil rettes ved å endre variabelen og
 restarte. Ugyldig verdi stopper oppstart. Helsesjekken `/healthz` virker uansett, men bare fra
@@ -590,7 +598,7 @@ for å få sikkerhetsoppdateringer i Node og basisimaget.
 - [ ] Opprett koordinator med en gang, og bruk et langt, unikt passord.
 - [ ] Sett `DATA_KEY` og lagre nøkkelen trygt, atskilt fra sikkerhetskopiene.
 - [ ] Monter et persistent volum for databasen og krypter disken.
-- [ ] Ta jevnlig sikkerhetskopi og test at den kan gjenopprettes.
+- [ ] Slå på automatisk backup (`BACKUP_DIR`), sørg for at mappa tas med i vanlig filbackup, og test at en kopi kan gjenopprettes.
 - [ ] Opprett én konto per person. Deaktiver kontoer når noen slutter.
 - [ ] Når migreringen er ferdig: eksporter CSV, ta en siste sikkerhetskopi, bruk **Admin → Eksport → Slett alle brukere**, og slett deretter databasen/volumet.
 
@@ -608,7 +616,8 @@ For nginx: `proxy_buffering off;` og `proxy_read_timeout 1h;`.
 ## Backup og gjenoppretting
 
 - **I appen:** Admin → Eksport og sikkerhetskopi → «Last ned sikkerhetskopi». Gir en SQLite-fil uten innloggingsøkter, ubrukte innloggingslenker og skjermlenker.
-- **Fra serveren** (mens appen kjører):
+- **Automatisk (Docker/Node):** se under.
+- **Manuelt fra serveren** (mens appen kjører):
 
 ```bash
 sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
@@ -616,6 +625,38 @@ sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
 
 - **Cloudflare D1:** «Last ned sikkerhetskopi» gir en `.sql`-fil. Gjenopprett i en tom database der migreringene er kjørt: `npx wrangler d1 execute DB --remote --file=backup.sql`, med samme `DATA_KEY`. D1 har også Time Travel (`npx wrangler d1 time-travel info DB`).
 - **Gjenoppretting (Docker):** stopp appen, legg sikkerhetskopien på stedet for `DB_FILE` (i Docker: i volumet som `/data/epj-migrering.sqlite`), og start igjen med samme `DATA_KEY` hvis kryptering er brukt. Skjermlenker må lages på nytt, og brukerne må logge inn på nytt.
+
+### Automatisk backup (Docker)
+
+Slås på ved å sette `BACKUP_DIR` (se [Docker](#docker), steg 3). Av som standard.
+
+- **Hvordan:** appen tar en kopi med SQLite-kommandoen `VACUUM INTO` ved oppstart og deretter hver time (`BACKUP_INTERVAL_MIN`).
+  Kopien er komplett og konsistent, og appen stopper ikke. Den tar typisk under ett sekund.
+- **Filer:** `epj-backup-ÅÅÅÅMMDD-TTMMSS.sqlite` med UTC-tid (norsk tid minus 1 eller 2 timer). Kopien skrives først til en
+  `.tmp`-fil, så en halvferdig kopi aldri ser gyldig ut.
+- **Innhold:** som «Last ned sikkerhetskopi»: alt unntatt innloggingsøkter, ubrukte innloggingslenker, skjermlenker og
+  innloggingsbegrensninger. Notatene er kryptert med `DATA_KEY` hvis den er satt.
+- **Rydding:** de 48 nyeste kopiene (`BACKUP_KEEP`) og den nyeste fra hver av de siste 30 dagene (`BACKUP_KEEP_DAILY`) beholdes.
+  Andre filer i mappa røres ikke.
+- **Feil:** kan ikke mappa skrives til ved oppstart, starter ikke appen (`docker logs epj-migrering` viser feilen).
+  Feiler en senere kopi (f.eks. full disk), logges det, og appen fortsetter.
+- **Viktig:** ligger mappa på samme disk som Docker-volumet, beskytter kopiene mot feil i appen og sletting, men ikke mot at
+  serveren går tapt. La kommunens vanlige filbackup ta med mappa, eller bruk en nettverksdisk. Oppbevar `nokkel.txt`
+  (`DATA_KEY`) et annet sted, f.eks. i et passordhvelv.
+- **Cloudflare:** brukes ikke. D1 har Time Travel (30 dager).
+
+**Gjenopprette fra automatisk backup:**
+
+```bash
+ls -l /srv/epj-backup                     # finn kopien du vil tilbake til (UTC-tid i navnet)
+docker stop epj-migrering
+docker run --rm -v epj-data:/data -v /srv/epj-backup:/backup:ro --user 1000 --entrypoint sh epj-migrering -c \
+  'rm -f /data/epj-migrering.sqlite-wal /data/epj-migrering.sqlite-shm && cp /backup/epj-backup-20261215-200000.sqlite /data/epj-migrering.sqlite'
+docker start epj-migrering                # samme DATA_KEY som før
+```
+
+- Bytt filnavnet med kopien du valgte. Brukerne må logge inn på nytt, og skjermlenker må lages på nytt.
+- Vil du beholde databasen du erstatter, ta en kopi av den først (f.eks. `cp` den til `/backup` i samme kommando, uten `:ro`).
 
 ## Utvikling
 
@@ -656,6 +697,7 @@ server/
   auth.js    passord-hashing, tokens, innloggingsbegrensning (i databasen)
   vault.js   kryptering av notater i databasen (DATA_KEY)
   cli.js     opprett/tilbakestill koordinator
+  autobackup.js  automatisk sikkerhetskopi med rydding (BACKUP_DIR, kun Docker/Node)
 public/
   index.html, styles.css, app.js   klienten (ingen byggesteg)
 migrations/  database-skjema (brukes av både D1 og SQLite)
@@ -681,6 +723,7 @@ test/
   avvik.test.js           kvittering av avvik: tilgang, kryptering, angre, nullstilling ved ny status, infoskjerm
   migreringsliste.test.js manuell migreringsliste (JSON og CSV)
   utlopt.test.js          utløpt reservasjon
+  autobackup.test.js      automatisk backup: innstillinger, kopi uten økter, rydding, feil ved oppstart
   ikke-aktuelt.test.js    «Ikke aktuelt» på sjekkpunkt: ferdigstilling, to-person-regelen, angre, rapport og lister
 ```
 

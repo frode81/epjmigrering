@@ -150,6 +150,8 @@ export async function createApp(db, opts = {}) {
       id: r.id, epjId: r.epj_id, avd: r.avd_id, status: r.status, sjekk: parseSjekk(r), sjekkAv: parseSjekkAv(r), notat: vault.dec(r.notat),
       claimBy: r.claim_by, claimUntil: r.claim_until, claimAt: r.claim_at || null, doneBy: r.done_by, doneAt: r.done_at, rad: r.rad,
       tid: r.tid_ms ?? null, // samlet behandlingstid i ms (null = ukjent)
+      // Kvittering av avvik (Admin → Avvik). Gjelder bare så lenge brukeren står som avvik.
+      kvittert: r.status === 'avvik' && r.kvittert_at > 0 ? { by: r.kvittert_by, at: r.kvittert_at, notat: vault.dec(r.kvittert_notat) || '' } : null,
       v: r.updated_at, // versjon: øker ved hver endring, så klienten kan se bort fra live-meldinger som kommer i feil rekkefølge
     };
   }
@@ -496,7 +498,7 @@ export async function createApp(db, opts = {}) {
       }
       const reopen = r.status !== 'ny';
       return {
-        set: reopen ? "status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?" : 'claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?',
+        set: reopen ? "status = 'ny', done_by = NULL, done_at = 0, kvittert_by = NULL, kvittert_at = 0, kvittert_notat = NULL, claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?" : 'claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?',
         args: [uid, now + CLAIM_MS, reopen ? now : claimStart(r, uid, now), now],
         after: async () => {
           changed.push(...await releaseOthers(uid, r.id, now, now + CLAIM_MS));
@@ -561,7 +563,7 @@ export async function createApp(db, opts = {}) {
       // «Ferdig likevel» etter spørsmålet «Er dette et avvik?» logges, så det kan følges opp i ettertid.
       const detaljer = status === 'avvik' ? { notat } : status === 'ferdig' && body.ikkeAvvik === true && notat.trim() ? { ikkeAvvik: true } : null;
       return {
-        set: 'status = ?, sjekk = ?, sjekk_av = ?, notat = ?, done_by = ?, done_at = ?, claim_by = NULL, claim_until = 0, claim_at = 0, tid_ms = ?, updated_at = ?',
+        set: 'status = ?, sjekk = ?, sjekk_av = ?, notat = ?, done_by = ?, done_at = ?, kvittert_by = NULL, kvittert_at = 0, kvittert_notat = NULL, claim_by = NULL, claim_until = 0, claim_at = 0, tid_ms = ?, updated_at = ?',
         args: [status, JSON.stringify(sjekk), JSON.stringify(av), notatFinal, uid, now, tid ?? null, now],
         after: () => logEvent(uid, r.id, status, detaljer),
       };
@@ -607,8 +609,35 @@ export async function createApp(db, opts = {}) {
       // Gjenåpning skal ikke ta fra en som jobber med brukeren akkurat nå.
       if (claimedByOther(r, uid, now)) throw conflict('Noen andre jobber med denne brukeren.');
       return {
-        set: "status = 'ny', done_by = NULL, done_at = 0, claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = ?", args: [now],
+        set: "status = 'ny', done_by = NULL, done_at = 0, kvittert_by = NULL, kvittert_at = 0, kvittert_notat = NULL, claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = ?", args: [now],
         after: () => logEvent(uid, r.id, 'gjenåpnet', { fra: r.status }),
+      };
+    });
+    return rowJson(c, row);
+  });
+
+  // Kvitter ut et avvik (koordinator): avviket er sett på og fulgt opp. Valgfri kommentar om hva som ble gjort.
+  // Brukeren blir stående som avvik, men regnes ikke lenger som åpent. Kan angres med DELETE.
+  app.post('/api/brukere/:id/kvitter', auth, admin, async (c) => {
+    const uid = c.get('user').id, body = bodyOf(c);
+    const kommentar = typeof body.notat === 'string' ? body.notat.replace(/\r\n?/g, '\n').trim().slice(0, 1000) : '';
+    const row = await mutateRow(c.req.param('id'), (r, now) => {
+      if (r.status !== 'avvik') throw conflict('Brukeren har ikke et avvik som kan kvitteres ut.');
+      if (r.kvittert_at > 0) throw conflict('Avviket er allerede kvittert ut.');
+      return {
+        set: 'kvittert_by = ?, kvittert_at = ?, kvittert_notat = ?, updated_at = ?', args: [uid, now, kommentar ? vault.enc(kommentar) : null, now],
+        after: () => logEvent(uid, r.id, 'avvik kvittert', kommentar ? { notat: kommentar } : null),
+      };
+    });
+    return rowJson(c, row);
+  });
+  app.delete('/api/brukere/:id/kvitter', auth, admin, async (c) => {
+    const uid = c.get('user').id;
+    const row = await mutateRow(c.req.param('id'), (r, now) => {
+      if (r.status !== 'avvik' || !(r.kvittert_at > 0)) throw conflict('Avviket er ikke kvittert ut.');
+      return {
+        set: 'kvittert_by = NULL, kvittert_at = 0, kvittert_notat = NULL, updated_at = ?', args: [now],
+        after: () => logEvent(uid, r.id, 'avvik åpnet igjen', { kvittertAv: r.kvittert_by, kvittertAt: r.kvittert_at }),
       };
     });
     return rowJson(c, row);

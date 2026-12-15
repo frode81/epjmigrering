@@ -70,7 +70,7 @@ const S = {
   cur: ls.get('cur'), edit:null, busy:false,
   view:null, avdFilter: String(ls.get('avdFilter','*')), queue: String(ls.get('queue','ny')), sheet:null, noteOpen:false, celebrate:null, search:'', avdQ:'',
   sortAvd: ls.get('sortAvd','navn'),
-  logQ:{epj:'',user:'',alle:false}, doneQ:{epj:'',status:'',user:''}, doneSide:1, myLog:undefined, myQ:'', mySide:1, myPg:null, logRows:undefined, logSide:1, logPg:null, logBusy:false, myLogBusy:false, admTab: ls.get('admTab','import'), dashMode: ls.get('dashMode','total'), dashDay: 0, screen:null, screenErr:'', adminScreens:undefined,
+  logQ:{epj:'',user:'',alle:false}, doneQ:{epj:'',status:'',user:''}, doneSide:1, avvQ:'apne', avvSide:1, avvOpen:null, myLog:undefined, myQ:'', mySide:1, myPg:null, logRows:undefined, logSide:1, logPg:null, logBusy:false, myLogBusy:false, admTab: ls.get('admTab','import'), dashMode: ls.get('dashMode','total'), dashDay: 0, screen:null, screenErr:'', adminScreens:undefined,
   stale:false, lastSnap:0, es:null,
   imp:null, lastDone:null,
   adminUsers:null, titleDraft:null, kontoMsg:null,
@@ -128,6 +128,9 @@ function st(r, t=now()){
   return 'ny';
 }
 function isDone(r){ return r.status==='ferdig' || r.status==='avvik'; }
+/** Avvik som ikke er kvittert ut av koordinatoren ennå. */
+function openAvvik(r){ return r.status==='avvik' && !r.kvittert; }
+function nOpenAvvik(){ let n=0; for (const d of S.data.values()) if (openAvvik(d)) n++; return n; }
 /** Hvor mange av `list` jeg har behandlet (ferdig eller avvik), eventuelt bare fra og med `since`. */
 function myDoneCount(list, since){ return list.filter(r=>r.doneBy===S.me.id && isDone(r) && (since==null || r.doneAt>=since)).length; }
 const ST_LABEL = {ferdig:'Ferdig', delvis:'Delvis ferdig', avvik:'Avvik', pagar:'Pågår', ny:'Gjenstår'};
@@ -445,7 +448,7 @@ async function copyId(txt){
   const el=$('#idVal'); if(el){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}
   toast('Marker og kopier ID-en manuelt');
 }
-const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', delvis:'Markerte delvis ferdig', avvik:'Registrerte avvik', 'frigjort':'La tilbake i køen (koordinator)', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten'};
+const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', delvis:'Markerte delvis ferdig', avvik:'Registrerte avvik', 'frigjort':'La tilbake i køen (koordinator)', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten', 'avvik kvittert':'Kvitterte ut avviket', 'avvik åpnet igjen':'Angret kvitteringen av avviket'};
 async function showHistory(id){
   const d = S.data.get(id); if (!d) return;
   try{
@@ -538,7 +541,7 @@ function views(){
   if (empty) v.push({k:'info',t:'Info',i:ICN.info});
   else v.push({k:'migrer',t:'Migrer',i:IC.mig});
   v.push({k:'dashboard',t:'Oversikt',i:IC.dash});
-  if (S.canEdit) v.push({k:'admin',t:'Admin',i:IC.adm});
+  if (S.canEdit) v.push({k:'admin',t:'Admin',i:IC.adm,n:nOpenAvvik()});
   v.push({k:'konto',t:'Konto',i:IC.user});
   return v;
 }
@@ -607,7 +610,7 @@ function render(){
     else if (!e && S.view==='info') S.view = defaultView();
   }
   const vs = loggedIn && !S.me.mustChange ? views() : [];
-  const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}">${v.i}<span>${v.t}</span></a>`).join('');
+  const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}"${v.n?` aria-label="${v.t}, ${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}"`:''}>${v.i}<span>${v.t}</span>${v.n?`<b class="navcnt num" title="${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}" aria-hidden="true">${v.n>99?'99+':v.n}</b>`:''}</a>`).join('');
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
   $('#bnav').classList.toggle('hidden', !loggedIn || !!S.me.mustChange);
   morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${themeBtn()}` : '');
@@ -1321,7 +1324,7 @@ function dashView(){
   const ppl = {};
   for (const r of finished){ const p = ppl[r.doneBy] || (ppl[r.doneBy]={id:r.doneBy,total:0,today:0,avvik:0}); p.total++; if (r.doneAt>=sod) p.today++; if(r.status==='avvik') p.avvik++; }
   const people = Object.values(ppl).sort((a,b)=>b.today-a.today || b.total-a.total);
-  const avvik = all.filter(r=>r.status==='avvik').sort((a,b)=>(b.doneAt||0)-(a.doneAt||0));
+  const avvik = all.filter(openAvvik).sort((a,b)=>(b.doneAt||0)-(a.doneAt||0));
   const pA = paged(per, 8), pP = paged(people, 6), pV = paged(avvik.slice(0,100), 4);
 
   const thS = (k,l,cls='') => `<th class="sort ${cls}" data-act="sort" data-sort="${k}">${l}${S.sortAvd===k?' ↓':''}</th>`;
@@ -1338,7 +1341,7 @@ function dashView(){
     </div>
     <div class="span-12 kpis k7">
       ${kpi('Ferdig', fmt(c.ferdig), pct(c.ferdig,c.total)+' % av totalt', 'var(--good)')}
-      ${kpi('Avvik', fmt(c.avvik), 'til oppfølging', 'var(--warn)')}
+      ${kpi('Avvik', fmt(c.avvik), c.avvik&&avvik.length<c.avvik?`${fmt(avvik.length)} til oppfølging`:'til oppfølging', 'var(--warn)')}
       ${kpi('Gjenstår', fmt(c.ny+c.pagar), fmt(c.pagar)+' under arbeid nå', 'var(--rest)')}
       ${kpi('I dag', fmt(today), fmt(lastHour)+' siste time')}
       ${kpi('Aktive nå', fmt(activeNow), activeNow===1?'medarbeider':'medarbeidere')}
@@ -1358,7 +1361,7 @@ function dashView(){
     </div>
     <div class="card pad span-7"><h2>Behandlet per dag · siste 14 dager</h2>${dayChart(days)}</div>
     <div class="card pad span-5"><h2>Avvik til oppfølging ${avvik.length?`<span class="badge avvik" style="margin-left:6px">${fmt(avvik.length)}</span>`:''} ${pageNote(pV)}</h2>
-      ${S.screen?`<p class="sub" style="margin:4px 0 0">${avvik.length?`${fmt(avvik.length)} ${avvik.length===1?'bruker':'brukere'} trenger oppfølging. Detaljer vises kun for innloggede.`:'Ingen avvik registrert.'}</p>`:avvik.length?`<div class="${scrolly(pV).trim()}">${pV.items.map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${timeStr(r.doneAt)}</div></div>${S.readOnly?'':`<button class="btn sm ghost" data-act="reopen" data-reopen="${esc(r._id)}">Gjenåpne</button>`}</div>`).join('')}</div>`:'<div class="empty">Ingen avvik registrert 👍</div>'}
+      ${S.screen?`<p class="sub" style="margin:4px 0 0">${avvik.length?`${fmt(avvik.length)} ${avvik.length===1?'bruker':'brukere'} trenger oppfølging. Detaljer vises kun for innloggede.`:(c.avvik?'Alle avvik er kvittert ut.':'Ingen avvik registrert.')}</p>`:avvik.length?`<div class="${scrolly(pV).trim()}">${pV.items.map(r=>`<div class="row" style="align-items:flex-start"><div class="grow"><div><span class="rid">${esc(r.epjId)}</span> <span class="rsub">· ${esc(avdName(r._avd))}</span></div><div style="font-size:14px;margin:3px 0">${esc(r.notat||'')}</div><div class="rsub">${esc(name(r.doneBy))} · ${timeStr(r.doneAt)}</div></div>${S.readOnly?'':`<button class="btn sm ghost" data-act="reopen" data-reopen="${esc(r._id)}">Gjenåpne</button>`}</div>`).join('')}</div>`:`<div class="empty">${c.avvik?'Alle avvik er kvittert ut 👍':'Ingen avvik registrert 👍'}</div>`}
     </div>
   </div></div>`;
 }
@@ -1544,7 +1547,8 @@ function logDesc(l){
   const d = l.detaljer; if (!d) return '';
   if (d.feil) return d.feil;
   if (l.handling==='sjekkliste endret'){ const it = checklist().find(x=>x.id===d.punkt); return `«${it?it.tekst:d.punkt}» ${d.på==='na'?'markert ikke aktuelt':d.på?'krysset av':'fjernet'}`; }
-  if (l.handling==='avvik') return d.notat ? '«'+d.notat+'»' : '';
+  if (l.handling==='avvik' || l.handling==='avvik kvittert') return d.notat ? '«'+d.notat+'»' : '';
+  if (l.handling==='avvik åpnet igjen') return d.kvittertAv ? 'var kvittert av '+name(d.kvittertAv)+(d.kvittertAt?' '+timeStr(d.kvittertAt):'') : '';
   if (l.handling==='overtatt') return d.fra ? 'overtok fra '+name(d.fra) : '';
   if (l.handling==='frigjort') return d.fra ? 'fra '+name(d.fra)+(d.siden?' (reservert '+timeStr(d.siden)+')':'') : '';
   if (l.handling==='ferdig' && d.ikkeAvvik) return 'notatet ble bekreftet som ikke avvik';
@@ -1590,6 +1594,82 @@ function doneCard(){
       ${pager({side:S.doneSide, sider, total:all.length},'donePage')}`
       : '<p class="note-sm">Ingen ferdige migreringer funnet.</p>'}
   </div>`;
+}
+/* ---- Avvik (admin): åpne avvik til oppfølging, med mulighet for å se på dem og kvittere dem ut ---- */
+function avvikRows(){
+  const f = S.avvQ;
+  return [...S.data.values()].filter(d=>d.status==='avvik' && (f==='alle' || (f==='kvittert' ? !!d.kvittert : !d.kvittert)))
+    .sort((a,b)=> f==='kvittert' ? (b.kvittert.at-a.kvittert.at) : ((a.doneAt||0)-(b.doneAt||0)) || a.id-b.id); // åpne: eldste først
+}
+function avvikCard(){
+  const all = [...S.data.values()].filter(d=>d.status==='avvik');
+  const nOpen = all.filter(d=>!d.kvittert).length, nKv = all.length-nOpen;
+  const list = avvikRows();
+  const sider = Math.max(1, Math.ceil(list.length/DONE_PAGE));
+  S.avvSide = Math.min(Math.max(1, S.avvSide), sider);
+  const pageRows = list.slice((S.avvSide-1)*DONE_PAGE, S.avvSide*DONE_PAGE);
+  const seg = (k,l,n)=>`<button role="tab" aria-selected="${S.avvQ===k}" class="${S.avvQ===k?'on':''}" data-act="avvQ" data-q="${k}">${l} <span class="num">${fmt(n)}</span></button>`;
+  const tr = d=>`<tr data-key="avv-${d.id}">
+      <td><span class="num" style="font-weight:600">${esc(d.epjId)}</span><div class="rsub">${esc(avdName(d.avd))}</div></td>
+      <td style="white-space:pre-wrap;min-width:200px;max-width:420px">${d.notat?esc(d.notat.length>240?d.notat.slice(0,240)+' …':d.notat):'<span class="rsub">–</span>'}</td>
+      <td>${esc(name(d.doneBy)||'Ukjent')}<div class="rsub">${esc(d.doneAt?logTime(d.doneAt):'')}</div></td>
+      <td>${d.kvittert?`<span class="badge ferdig">✓ Kvittert</span><div class="rsub">${esc(name(d.kvittert.by)||'Ukjent')} · ${esc(logTime(d.kvittert.at))}</div>`:'<span class="badge avvik">Åpent</span>'}</td>
+      <td><button class="btn sm ${d.kvittert?'ghost':'primary'}" data-act="avvOpen" data-id="${d.id}">${d.kvittert?'Se på':'Se på og kvitter'}</button></td></tr>`;
+  return `<div><div class="card pad">
+    <h2>Avvik</h2>
+    <p class="sub" style="margin-top:-4px;line-height:1.6">Brukere som er meldt med avvik. Åpne avviket, les notatet og følg det opp. Når det er ordnet, kvitterer du det ut. Navnet ditt og tidspunktet lagres, og kvitteringen logges. Antall åpne avvik vises ved Admin i menyen.</p>
+    <div class="segctl" role="tablist" style="margin-bottom:12px">${seg('apne','Åpne',nOpen)}${seg('kvittert','Kvittert ut',nKv)}${seg('alle','Alle',all.length)}</div>
+    ${pageRows.length ? `<div class="stbl-wrap"><table class="stbl"><thead><tr><th>Gammel EPJ-ID</th><th>Avviksnotat</th><th>Meldt av</th><th>Status</th><th></th></tr></thead><tbody>${pageRows.map(tr).join('')}</tbody></table></div>
+      ${pager({side:S.avvSide, sider, total:list.length},'avvPage')}`
+      : `<p class="note-sm">${S.avvQ==='apne'?(all.length?'Ingen åpne avvik. Alle er kvittert ut 👍':'Ingen avvik er meldt.'):S.avvQ==='kvittert'?'Ingen avvik er kvittert ut ennå.':'Ingen avvik er meldt.'}</p>`}
+  </div>${S.avvOpen?avvikDialog():''}</div>`;
+}
+function avvikDialog(){
+  const o = S.avvOpen, d = S.data.get(o.id);
+  if (!d || d.status!=='avvik') return `<div class="sheet-bg ckedit-bg" role="dialog" aria-modal="true" aria-labelledby="avvH"><div class="sheet ckedit">
+      <div class="sheet-h"><div><div class="ckpanel-k">Avvik</div><h3 id="avvH">${esc(d?.epjId||'')}</h3></div><button class="iconbtn" data-act="avvClose" aria-label="Lukk">${IC.close}</button></div>
+      <div class="sheet-b ckedit-b"><p class="sub">Brukeren står ikke lenger som avvik. Noen kan ha lagt den tilbake i køen.</p></div>
+      <div class="ckedit-f"><button class="btn primary" data-act="avvClose">Lukk</button></div></div></div>`;
+  const items = checklist();
+  const miss = items.filter(i=>!d.sjekk?.[i.id]), na = items.filter(i=>d.sjekk?.[i.id]==='na'), ok = items.filter(i=>d.sjekk?.[i.id] && d.sjekk[i.id]!=='na');
+  const kv = d.kvittert;
+  const log = o.logg===undefined ? '<div style="display:flex;gap:10px;align-items:center"><span class="spin"></span><span class="rsub">Henter historikk …</span></div>'
+    : o.logg.length ? `<ul class="avv-log">${o.logg.slice(0,12).map(l=>{ const x = logDesc(l); return `<li><span class="rsub">${esc(logTime(l.at))}</span> ${esc(name(l.userId)||'Ukjent')}: ${esc(LOG_LABEL[l.handling]||l.handling)}${x?` <span class="rsub">${esc(x)}</span>`:''}</li>`; }).join('')}</ul>` : '<p class="note-sm">Ingen historikk.</p>';
+  return `<div class="sheet-bg ckedit-bg" role="dialog" aria-modal="true" aria-labelledby="avvH">
+    <div class="sheet ckedit">
+      <div class="sheet-h"><div><div class="ckpanel-k">Avvik · ${esc(avdName(d.avd))}</div><h3 id="avvH" class="num">${esc(d.epjId)}</h3></div><button class="iconbtn" data-act="avvClose" aria-label="Lukk">${IC.close}</button></div>
+      <div class="sheet-b ckedit-b">
+        <div class="field"><label>Avviksnotat</label><div class="avv-notat">${d.notat?esc(d.notat):'<span class="rsub">Ingen notat.</span>'}</div>
+          <p class="note-sm" style="margin:6px 0 0">Meldt av ${esc(name(d.doneBy)||'ukjent')} ${esc(d.doneAt?logTime(d.doneAt):'')}.</p></div>
+        <div class="field"><label>Sjekkliste <span class="muted" style="font-weight:400">(${items.length-miss.length} av ${items.length})</span></label>
+          ${ok.length?`<p class="note-sm" style="margin:2px 0">✓ ${ok.map(i=>esc(i.tekst)).join(', ')}</p>`:''}${na.length?`<p class="note-sm" style="margin:2px 0">Ikke aktuelt: ${na.map(i=>esc(i.tekst)).join(', ')}</p>`:''}${miss.length?`<p class="note-sm" style="margin:2px 0">Ikke krysset av: ${miss.map(i=>esc(i.tekst)).join(', ')}</p>`:''}</div>
+        <div class="field"><label>Historikk</label>${log}</div>
+        ${kv ? `<div class="infobox">✓ Kvittert ut av ${esc(name(kv.by)||'ukjent')} ${esc(logTime(kv.at))}.${kv.notat?`<div style="white-space:pre-wrap;margin-top:6px">${esc(kv.notat)}</div>`:''}</div>`
+          : `<div class="field"><label for="avvKom">Hva ble gjort? <span class="muted" style="font-weight:400">(valgfritt)</span></label><textarea class="input" id="avvKom" data-in="avvKom" rows="3" style="min-height:90px" maxlength="1000" placeholder="F.eks. vedtak lagt inn etter avklaring med saksbehandler">${esc(o.kom||'')}</textarea>
+          <p class="note-sm" style="margin:6px 0 0">Ikke skriv pasientopplysninger her.</p></div>`}
+      </div>
+      <div class="ckedit-f" style="flex-wrap:wrap">
+        <button class="btn ghost" data-act="reopenAdm" data-reopen="${d.id}" style="margin-right:auto" ${o.busy?'disabled':''}>Legg tilbake i køen</button>
+        <button class="btn ghost" data-act="avvClose">Lukk</button>
+        ${kv ? `<button class="btn ghost" data-act="avvAngre" ${o.busy?'disabled':''}>Angre kvittering</button>` : `<button class="btn primary" data-act="avvKvitter" ${o.busy?'disabled':''}>${o.busy?'<span class="spin"></span> ':''}Kvitter ut</button>`}
+      </div>
+    </div></div>`;
+}
+async function avvikAction(method){
+  const o = S.avvOpen; if (!o || o.busy) return;
+  o.busy = true; render();
+  try{
+    const r = await api(method, `/api/brukere/${o.id}/kvitter`, method==='POST' ? {notat:(o.kom||'').trim()} : {});
+    if (r?.bruker) applyRows([r.bruker]);
+    toast(method==='POST' ? '✓ Avviket er kvittert ut' : 'Kvitteringen er angret. Avviket er åpent igjen.');
+    if (method==='POST') S.avvOpen = null; else { o.busy = false; o.logg = undefined; loadAvvikLog(o); }
+  } catch(e){ o.busy = false; handleWriteErr(e); }
+  render();
+}
+async function loadAvvikLog(o){
+  try{ const r = await api('GET', `/api/brukere/${o.id}/logg`); if (S.avvOpen===o) o.logg = r.logg || []; }
+  catch{ if (S.avvOpen===o) o.logg = []; }
+  schedule();
 }
 function logCard(){
   const entries = S.logRows, q = S.logQ;
@@ -1951,8 +2031,8 @@ function adminView(){
   }
   const items = checklist();
   const tittel = S.titleDraft ?? S.config?.tittel ?? '';
-  const tab = ['users','import','ferdige','rapport','oppsett','kunngjoringer','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
-  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['rapport','Rapport'],['oppsett','Oppsett'],['kunngjoringer','Kunngjøringer'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
+  const tab = ['users','import','ferdige','avvik','rapport','oppsett','kunngjoringer','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
+  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['avvik','Avvik'],['rapport','Rapport'],['oppsett','Oppsett'],['kunngjoringer','Kunngjøringer'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
   const body = {
     users: `${usersCard()}`,
     import: `<div>
@@ -1977,6 +2057,7 @@ function adminView(){
     </div>
     </div>`,
     ferdige: doneCard(),
+    avvik: avvikCard(),
     rapport: rapportCard(),
     om: omCard(),
     kunngjoringer: kunngjCard(),
@@ -1997,8 +2078,9 @@ function adminView(){
     </div>
     </div>`,
   }[tab];
+  const nAvv = nOpenAvvik();
   return `<div class="adm fade" data-key="v-admin">
-    <div class="segctl adm-tabs" role="tablist">${TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?'on':''}" data-act="admTab" data-t="${k}">${l}</button>`).join('')}</div>
+    <div class="segctl adm-tabs" role="tablist">${TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?'on':''}" data-act="admTab" data-t="${k}">${l}${k==='avvik'&&nAvv?` <b class="navcnt num" aria-label="${nAvv} åpne">${nAvv>99?'99+':nAvv}</b>`:''}</button>`).join('')}</div>
     <div data-key="adm-${tab}">${body}</div>
   </div>`;
 }
@@ -2312,6 +2394,12 @@ const ACT = {
   kNy: ()=>{ S.kEdit = {tekst:'', niva:'info', aktiv:true, til:null}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
   kRed: t=>{ const k = kunngjOf(t); if (!k) return; S.kEdit = {...k}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
   kEditClose: ()=>{ S.kEdit = null; render(); },
+  avvQ: t=>{ S.avvQ = t.dataset.q; S.avvSide = 1; render(); },
+  avvPage: t=>{ S.avvSide += +t.dataset.d; render(); },
+  avvOpen: t=>{ const o = S.avvOpen = {id:+t.dataset.id, kom:'', busy:false, logg:undefined}; render(); loadAvvikLog(o); },
+  avvClose: ()=>{ S.avvOpen = null; render(); },
+  avvKvitter: ()=>avvikAction('POST'),
+  avvAngre: async ()=>{ if (await modal({title:'Angre kvitteringen?', text:'Avviket blir åpent igjen og kommer tilbake på listen over åpne avvik.', ok:'Angre kvittering', cancel:'Avbryt'})) avvikAction('DELETE'); },
   kEditSave: ()=>saveKunngj(),
   kAktiv: async t=>{ const k = kunngjOf(t); if (!k) return;
     try{ await api('PATCH', `/api/kunngjoringer/${k.id}`, {aktiv:!k.aktiv}); toast(k.aktiv ? 'Kunngjøringen er slått av' : 'Kunngjøringen vises nå'); await loadKunngj(); } catch(e){ handleWriteErr(e); } },
@@ -2361,7 +2449,7 @@ const ACT = {
     try{ const r = await api('POST', `/api/brukere/${d.id}/release`, {}); if (r?.bruker) applyRows([r.bruker]); toast(`${d.epjId} er lagt tilbake i køen.`); }
     catch(e){ handleWriteErr(e); }
   },
-  reopenAdm: async t=>{ const d=S.data.get(+t.dataset.reopen); if(!d) return; if (await modal({title:'Legge tilbake for ny sjekk?', text:`${d.epjId} (${ST_LABEL[d.status].toLowerCase()}, behandlet av ${name(d.doneBy)||'ukjent'}) settes tilbake i køen som «Gjenstår». Avkrysninger og notat beholdes.`, ok:'Legg tilbake', cancel:'Avbryt'})) await reopen(d.id); },
+  reopenAdm: async t=>{ const d=S.data.get(+t.dataset.reopen); if(!d) return; if (await modal({title:'Legge tilbake for ny sjekk?', text:`${d.epjId} (${ST_LABEL[d.status].toLowerCase()}, behandlet av ${name(d.doneBy)||'ukjent'}) settes tilbake i køen som «Gjenstår». Avkrysninger og notat beholdes.`, ok:'Legg tilbake', cancel:'Avbryt'})){ await reopen(d.id); if (S.avvOpen?.id===d.id && S.data.get(d.id)?.status!=='avvik'){ S.avvOpen = null; render(); } } },
   logPage: t=>{ S.logSide = Math.max(1, S.logSide + +t.dataset.d); loadLog(); },
   myLogPage: t=>{ S.mySide = Math.max(1, S.mySide + +t.dataset.d); loadMyLog(); },
   myLogClear: ()=>{ S.myQ=''; S.mySide=1; loadMyLog(); render(); },
@@ -2423,6 +2511,7 @@ const ACT = {
   }
 };
 const INP = {
+  avvKom: t=>{ if (S.avvOpen) S.avvOpen.kom = t.value; },
   kTekst: t=>{ if (S.kEdit) S.kEdit.tekst = t.value; },
   ckEditInfo: t=>{ if (S.ckEdit) S.ckEdit.info = t.value; },
   bulkText: t=>{ S.bulk = {...(S.bulk||{}), text:t.value}; },
@@ -2466,7 +2555,7 @@ document.addEventListener('click', e=>{
 document.addEventListener('submit', e=>{ const f=e.target; if (f.dataset && FORM[f.dataset.form]){ e.preventDefault(); FORM[f.dataset.form](f); } });
 document.addEventListener('input', e=>{ const t=e.target; if (t.dataset && INP[t.dataset.in]) INP[t.dataset.in](t); });
 document.addEventListener('change', e=>{ const t=e.target; if (t.dataset && CHG[t.dataset.chg]) CHG[t.dataset.chg](t); });
-document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.kEdit && !document.querySelector('.modal-bg')){ S.kEdit=null; render(); return; } if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.avvOpen && !document.querySelector('.modal-bg')){ S.avvOpen=null; render(); return; } if (e.key==='Escape' && S.kEdit && !document.querySelector('.modal-bg')){ S.kEdit=null; render(); return; } if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
 document.addEventListener('dragover', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
 document.addEventListener('dragleave', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d) d.classList.remove('over'); });
 document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); handleFile(e.dataTransfer.files[0]); } });

@@ -650,13 +650,18 @@ Slås på ved å sette `BACKUP_DIR` (se [Docker](#docker), steg 3). Av som stand
 ```bash
 ls -l /srv/epj-backup                     # finn kopien du vil tilbake til (UTC-tid i navnet)
 docker stop epj-migrering
-docker run --rm -v epj-data:/data -v /srv/epj-backup:/backup:ro --user 1000 --entrypoint sh epj-migrering -c \
-  'rm -f /data/epj-migrering.sqlite-wal /data/epj-migrering.sqlite-shm && cp /backup/epj-backup-20261215-200000.sqlite /data/epj-migrering.sqlite'
+FIL=epj-backup-20261215-200000.sqlite      # bytt med kopien du valgte
+docker run --rm -v epj-data:/data -v /srv/epj-backup:/backup:ro --entrypoint node epj-migrering -e "
+  const fs = require('fs'), d = '/data/epj-migrering.sqlite';
+  for (const x of ['', '-wal']) if (fs.existsSync(d + x)) fs.renameSync(d + x, d + '.erstattet' + x);
+  fs.rmSync(d + '-shm', { force: true });
+  fs.copyFileSync('/backup/' + process.argv[1], d);
+  console.log('Gjenopprettet fra', process.argv[1]);" "$FIL"
 docker start epj-migrering                # samme DATA_KEY som før
 ```
 
-- Bytt filnavnet med kopien du valgte. Brukerne må logge inn på nytt, og skjermlenker må lages på nytt.
-- Vil du beholde databasen du erstatter, ta en kopi av den først (f.eks. `cp` den til `/backup` i samme kommando, uten `:ro`).
+- Databasen som ble erstattet, ligger igjen i volumet som `epj-migrering.sqlite.erstattet` (og `-wal`), og overskrives ved neste gjenoppretting.
+- Brukerne må logge inn på nytt, og skjermlenker må lages på nytt.
 
 ## Utvikling
 

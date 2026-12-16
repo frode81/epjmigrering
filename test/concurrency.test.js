@@ -1,8 +1,7 @@
 // Innloggingsbegrensning, sjekkpunkter og samtidig bruk (mange medarbeidere samtidig). Se også api.test.js og hardening.test.js.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, db;
 const ck = {};
@@ -20,7 +19,7 @@ async function raw(method, path, cookie, body) {
 const ids = async () => (await db.all('SELECT id, epj_id FROM brukere ORDER BY rad')).map((r) => r.id);
 
 before(async () => {
-  db = openDb(':memory:');
+  db = await testDb();
   t = await startApp(db);
   ck.admin = (await raw('POST', '/api/setup', null, { username: 'adm', name: 'Adm', password: 'passord123' })).cookie;
   for (let i = 1; i <= 8; i++) {

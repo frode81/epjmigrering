@@ -1,14 +1,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openDb } from '../server/db.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, base;
 const sessions = {};
 
 before(async () => {
-  t = await startApp(openDb(':memory:'));
+  t = await startApp(await testDb());
   base = t.base;
   const r = await raw('POST', '/api/setup', null, { username: 'adm', name: 'Adm', password: 'passord123' });
   sessions.admin = r.cookie;

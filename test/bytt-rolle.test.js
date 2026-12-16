@@ -1,8 +1,7 @@
 // Bytt rolle: koordinator kan se og bruke appen som medarbeider eller kun lesing i én økt. Serveren håndhever den valgte rollen.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, db;
 const ck = {};
@@ -20,7 +19,7 @@ const login = async (username, password) => (await raw('POST', '/api/login', nul
 const me = async (cookie) => (await raw('GET', '/api/me', cookie)).data.user;
 
 before(async () => {
-  db = openDb(':memory:');
+  db = await testDb();
   t = await startApp(db);
   ck.admin = (await raw('POST', '/api/setup', null, { username: 'adm', name: 'Ada Koordinator', password: 'passord123' })).cookie;
   await raw('POST', '/api/users', ck.admin, { username: 'kari', name: 'Kari Test', role: 'medarbeider', password: 'passord123' });

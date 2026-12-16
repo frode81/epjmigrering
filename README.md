@@ -639,6 +639,9 @@ Slås på ved å sette `BACKUP_DIR` (se [Docker](#docker), steg 3). Av som stand
 - **Rydding:** de 48 nyeste kopiene (`BACKUP_KEEP`) og den nyeste fra hver av de siste 30 dagene (`BACKUP_KEEP_DAILY`) beholdes.
   Andre filer i mappa røres ikke.
 - **Feil:** kan ikke mappa skrives til ved oppstart, starter ikke appen (`docker logs epj-migrering` viser feilen).
+  Feilen «unable to open database: /backup/….tmp» betyr at bruker 1000 i containeren ikke kan skrive til mappa:
+  kjør `sudo chown 1000:1000 /srv/epj-backup`. På servere med SELinux (Red Hat, Rocky, Alma …) må volumet i tillegg ha `:z`:
+  `-v /srv/epj-backup:/backup:z`. Sjekk med `ls -ldn /srv/epj-backup` og `getenforce`.
   Feiler en senere kopi (f.eks. full disk), logges det, og appen fortsetter.
 - **Viktig:** ligger mappa på samme disk som Docker-volumet, beskytter kopiene mot feil i appen og sletting, men ikke mot at
   serveren går tapt. La kommunens vanlige filbackup ta med mappa, eller bruk en nettverksdisk. Oppbevar `nokkel.txt`
@@ -650,13 +653,18 @@ Slås på ved å sette `BACKUP_DIR` (se [Docker](#docker), steg 3). Av som stand
 ```bash
 ls -l /srv/epj-backup                     # finn kopien du vil tilbake til (UTC-tid i navnet)
 docker stop epj-migrering
-docker run --rm -v epj-data:/data -v /srv/epj-backup:/backup:ro --user 1000 --entrypoint sh epj-migrering -c \
-  'rm -f /data/epj-migrering.sqlite-wal /data/epj-migrering.sqlite-shm && cp /backup/epj-backup-20261215-200000.sqlite /data/epj-migrering.sqlite'
+FIL=epj-backup-20261215-200000.sqlite      # bytt med kopien du valgte
+docker run --rm -v epj-data:/data -v /srv/epj-backup:/backup:ro --entrypoint node epj-migrering -e "
+  const fs = require('fs'), d = '/data/epj-migrering.sqlite';
+  for (const x of ['', '-wal']) if (fs.existsSync(d + x)) fs.renameSync(d + x, d + '.erstattet' + x);
+  fs.rmSync(d + '-shm', { force: true });
+  fs.copyFileSync('/backup/' + process.argv[1], d);
+  console.log('Gjenopprettet fra', process.argv[1]);" "$FIL"
 docker start epj-migrering                # samme DATA_KEY som før
 ```
 
-- Bytt filnavnet med kopien du valgte. Brukerne må logge inn på nytt, og skjermlenker må lages på nytt.
-- Vil du beholde databasen du erstatter, ta en kopi av den først (f.eks. `cp` den til `/backup` i samme kommando, uten `:ro`).
+- Databasen som ble erstattet, ligger igjen i volumet som `epj-migrering.sqlite.erstattet` (og `-wal`), og overskrives ved neste gjenoppretting.
+- Brukerne må logge inn på nytt, og skjermlenker må lages på nytt.
 
 ## Utvikling
 

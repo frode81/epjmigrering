@@ -79,3 +79,11 @@ test('automatisk backup: feil ved oppstart stopper oppstarten, ingen .tmp blir l
     assert.ok(existsSync(join(bdir, readdirSync(bdir)[0])));
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('automatisk backup: mappe uten skrivetilgang gir forklaring med chown og SELinux', () => {
+  const dir = tmp();
+  try {
+    const db = { backupTo() { throw new Error('unable to open database: x.tmp'); } };
+    assert.throws(() => runBackup(db, { dir, keep: 1, keepDaily: 0 }), (e) => /unable to open/.test(e.message) && /chown/.test(e.message) && /:z/.test(e.message));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

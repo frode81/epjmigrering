@@ -376,6 +376,11 @@ body.authing{background:var(--plane)}
 .auth .or::before,.auth .or::after{content:"";flex:1;height:1px;background:var(--line)}
 .auth-foot{text-align:center;margin-top:28px}
 .auth .err{margin-bottom:14px}
+.auth .sub + .err{margin-top:28px}
+.auth .btn.ms-btn{margin-top:28px;text-decoration:none;gap:10px}
+.auth .err + .btn.ms-btn{margin-top:0}
+.auth .or + form{margin-top:0}
+.ms-tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:16px;border:1px solid var(--line);border-radius:999px;padding:0 6px;vertical-align:1px}
 @media (min-width:600px){
   .auth{max-width:448px}
   .auth .card{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:var(--r-lg);padding:36px 32px}

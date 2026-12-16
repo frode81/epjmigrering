@@ -438,8 +438,9 @@ body.screen .app, body.screen #app{padding-bottom:24px}
 
 .stbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
 .stbl{width:100%;border-collapse:collapse;font-size:14px}
-.stbl th{text-align:left;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);background:var(--surface-2);padding:10px 16px;white-space:nowrap}
-.stbl td{padding:12px 16px;border-top:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+.stbl th{text-align:left;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);background:var(--surface-2);padding:10px 12px;white-space:nowrap}
+.stbl td{padding:12px;border-top:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+@media (min-width:701px){.stbl th:first-child,.stbl td:first-child{padding-left:16px}.stbl th:last-child,.stbl td:last-child{padding-right:16px}}
 .stbl tbody tr:first-child td{border-top:0}
 .stbl tbody tr:hover td{background:var(--surface-2)}
 .stbl td.r{text-align:right}
@@ -515,6 +516,7 @@ body.screen .app, body.screen #app{padding-bottom:24px}
 @media (max-width:700px){
   .stbl-wrap{overflow:visible;border:0;background:none}
   .stbl-bar{padding:0 0 12px}
+  .stbl-bar .ibtns{flex-wrap:wrap;gap:8px}
   .stbl-bar + .stbl{border-top:0}
   .stbl,.stbl tbody{display:block}
   .stbl thead{display:none}
@@ -528,6 +530,9 @@ body.screen .app, body.screen #app{padding-bottom:24px}
   .stbl .c-role select.input{width:100%}
   .stbl tbody tr td[data-l]{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--ink-2)}
   .stbl td[data-l]::before{content:attr(data-l);color:var(--ink-3)}
+  .stbl td{min-width:0}
+  .stbl td[data-l]::before{flex:none}
+  .stbl .conn-ip{overflow-wrap:anywhere;text-align:right}
   .stbl .c-act{grid-column:1/-1;padding-top:6px;border-top:1px solid var(--line);margin-top:4px}
   .stbl .c-act .ibtns{justify-content:flex-start!important;gap:8px}
   .stbl .ibtn{width:44px;height:44px;background:var(--surface-2)}

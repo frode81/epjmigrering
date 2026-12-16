@@ -614,7 +614,7 @@ function render(){
   const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}"${v.n?` aria-label="${v.t}, ${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}"`:''}>${v.i}<span>${v.t}</span>${v.n?`<b class="navcnt num" title="${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}" aria-hidden="true">${v.n>99?'99+':v.n}</b>`:''}</a>`).join('');
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
   $('#bnav').classList.toggle('hidden', !loggedIn || !!S.me.mustChange);
-  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange||S.view==='migrer'?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
+  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
   morph($('#banner'), loggedIn && S.me.ekteRolle && !S.screen ? rolleStripe() : '');
   const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
   document.title = (t ? t+' · ' : '') + 'EPJ-migrering';
@@ -1059,7 +1059,7 @@ function migView(){
       ${d?`<button class="iconbtn" data-act="back" aria-label="Tilbake til hovedsiden">${IC2.back}</button>`:''}
       <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
-      ${hjelpBtn('iconbtn', S.me.role==='admin'?'medarbeider':'', 'migrer')}
+      ${hjelpBtn('iconbtn', 'medarbeider', 'migrer')}
     </div>
     <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
     ${kunngjBanner(t)}${body}${d?ckPanel():''}
@@ -2176,7 +2176,7 @@ function hjelpHtml(tekst){
 }
 function hjelpBilderHtml(bilder, alt){ return bilder?.length ? `<div class="ckimgs">${bilder.map((b,k)=>`<a href="/api/bilder/${esc(b)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(b)}" alt="${esc(alt)} – bilde ${k+1}" loading="lazy"></a>`).join('')}</div>` : ''; }
 async function openHjelp(rolle, fra){
-  const r = rolle && S.me?.role==='admin' ? rolle : S.me?.role;
+  const r = rolle && (S.me?.role==='admin' || rolle==='medarbeider') ? rolle : S.me?.role; // medarbeiderhjelpen (Migrer-siden) kan alle se
   S.hjelp = {rolle:r, fra, data:null}; render();
   try{ const d = await api('GET', '/api/hjelp' + (r!==S.me.role ? '?rolle='+encodeURIComponent(r) : '')); if (S.hjelp?.rolle===r){ S.hjelp.data = d.hjelp; render(); setTimeout(()=>$('#hjelpDlg .iconbtn')?.focus(),30); } }
   catch(e){ S.hjelp = null; render(); handleWriteErr(e); }
@@ -2187,7 +2187,7 @@ function hjelpDialog(){
   const tittel = mig ? 'Slik migrerer du' : egen ? 'Hjelp for deg' : 'Slik ser '+esc((ROLE_LABEL[h.rolle]||h.rolle).toLowerCase())+' hjelpen';
   return `<div class="sheet-bg ckdlg-bg" data-key="hjelp-dlg" data-act="hjelpClose"><div class="sheet ckdlg" data-act="noop" id="hjelpDlg" role="dialog" aria-modal="true" aria-labelledby="hjelpH">
     <div class="sheet-h"><div><div class="ckpanel-k">${kicker}</div><h3 id="hjelpH">${tittel}</h3></div><button class="iconbtn" data-act="hjelpClose" aria-label="Lukk hjelpen">${IC.close}</button></div>
-    <div class="sheet-b ckpanel-b">${d ? (hjelpHtml(d.tekst) + hjelpBilderHtml(d.bilder, 'Hjelp')) : '<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>'}${mig&&d?`<p class="note-sm" style="margin:16px 0 0">Dette er hjelpen medarbeiderne ser. <button class="linkbtn" data-act="hjelp" data-rolle="${esc(S.me.role)}">Vis hjelp for koordinator</button></p>`:''}</div>
+    <div class="sheet-b ckpanel-b">${d ? (hjelpHtml(d.tekst) + hjelpBilderHtml(d.bilder, 'Hjelp')) : '<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>'}</div>
   </div></div>`;
 }
 async function loadHjelpAdmin(){

@@ -2190,7 +2190,7 @@ function hjEditDialog(){
         </div>
         <div class="field"><label>Bilder <span class="muted" style="font-weight:400">(opptil fire)</span></label>
           <div class="ci-imgs">${b.map(x=>`<span class="ci-img"><img src="/api/bilder/${esc(x)}" alt="Bilde i hjelpen" loading="lazy"><button class="iconbtn" data-act="hjImgDel" data-b="${esc(x)}" aria-label="Fjern bildet">${IC.close}</button></span>`).join('')}${b.length<4?`<label class="btn sm ghost ci-add">${ed.busy?'<span class="spin"></span> Laster opp …':IC.plus+' Legg til bilde'}<input type="file" class="hidden" accept="image/png,image/jpeg,image/webp" data-chg="hjImg" ${ed.busy?'disabled':''}></label>`:''}</div>
-          <p class="note-sm" style="margin:6px 0 0">PNG, JPEG eller WebP. Ikke bruk bilder med pasientopplysninger.</p></div>
+          <p class="note-sm" style="margin:6px 0 0">PNG, JPEG eller WebP. <b>Tips:</b> beskjær skjermbildet til den delen som gjelder, så blir det lesbart på mobil. Ikke bruk bilder med pasientopplysninger.</p></div>
       </div>
       <div class="ckedit-f"><button class="btn ghost" data-act="hjEditClose">Avbryt</button><button class="btn primary" data-act="hjEditSave" ${ed.busy?'disabled':''}>Lagre hjelp</button></div>
     </div></div>`;
@@ -2402,7 +2402,7 @@ function ckEditDialog(){
         <div class="field"><label for="ckEditInfo">Hva skal medarbeideren gjøre og sjekke?</label><textarea class="input" id="ckEditInfo" data-in="ckEditInfo" rows="7" maxlength="2000" placeholder="F.eks. hvor i ny EPJ dette gjøres, hva som må stemme, og hva man gjør hvis noe mangler">${esc(ed.info||'')}</textarea></div>
         <div class="field"><label>Bilder <span class="muted" style="font-weight:400">(opptil fire, f.eks. skjermbilder)</span></label>
           <div class="ci-imgs">${b.map(x=>`<span class="ci-img"><img src="/api/bilder/${esc(x)}" alt="Bilde til punkt ${ed.i+1}" loading="lazy"><button class="iconbtn" data-act="ckImgDel" data-b="${esc(x)}" aria-label="Fjern bildet">${IC.close}</button></span>`).join('')}${b.length<4?`<label class="btn sm ghost ci-add">${ed.busy?'<span class="spin"></span> Laster opp …':IC.plus+' Legg til bilde'}<input type="file" class="hidden" accept="image/png,image/jpeg,image/webp" data-chg="ckImg" ${ed.busy?'disabled':''}></label>`:''}</div>
-          <p class="note-sm" style="margin:6px 0 0">PNG, JPEG eller WebP. Bildet gjøres mindre før det lastes opp. Ikke bruk bilder med pasientopplysninger.</p></div>
+          <p class="note-sm" style="margin:6px 0 0">PNG, JPEG eller WebP. Bildet gjøres mindre før det lastes opp. <b>Tips:</b> beskjær skjermbildet til den delen som gjelder, så blir det lesbart på mobil. Ikke bruk bilder med pasientopplysninger.</p></div>
       </div>
       <div class="ckedit-f"><button class="btn ghost" data-act="ckEditClose">Avbryt</button><button class="btn primary" data-act="ckEditSave" ${ed.busy?'disabled':''}>Lagre instruksjon</button></div>
     </div></div>`;
@@ -2776,3 +2776,107 @@ fitFullscreen();
     }
   }
 })();
+
+/* ================= bildeviser (instruksjoner og hjelp) =================
+ * Trykk på et bilde i en instruksjon eller i hjelpen: bildet åpnes i fullskjerm inne i appen i stedet for i en ny fane.
+ * Zoom med to fingre, dobbelttrykk eller musehjul; dra for å flytte når det er zoomet. Sveip til siden for neste/forrige,
+ * sveip ned eller Esc for å lukke. Tilbake-knappen på mobilen lukker også visningen. Egen DOM utenfor render(). */
+const LB = {el:null, list:[], i:0, s:1, x:0, y:0, pts:new Map(), start:null, hist:false, lastTap:0};
+function lbOpen(list, i){
+  LB.list = list; LB.i = i;
+  if (!LB.el){
+    const el = document.createElement('div');
+    el.className = 'lb'; el.setAttribute('role','dialog'); el.setAttribute('aria-modal','true'); el.setAttribute('aria-label','Bilde i fullskjerm');
+    el.innerHTML = `<div class="lb-stage"><img class="lb-img" alt="" draggable="false"></div>
+      <div class="lb-top"><span class="lb-n num" aria-live="polite"></span><button class="lb-btn" data-lb="close" aria-label="Lukk bildet">${IC.close}</button></div>
+      <button class="lb-btn lb-nav lb-prev" data-lb="prev" aria-label="Forrige bilde">${IC2.back}</button><button class="lb-btn lb-nav lb-next" data-lb="next" aria-label="Neste bilde">${IC2.back}</button>
+      <div class="lb-hint">Knip for å zoome · sveip for neste</div>`;
+    el.addEventListener('click', e=>{ const b = e.target.closest('[data-lb]'); if (!b) return; const a = b.dataset.lb; if (a==='close') lbClose(); else lbGo(a==='next'?1:-1); });
+    const st = el.querySelector('.lb-stage');
+    st.addEventListener('pointerdown', lbDown); st.addEventListener('pointermove', lbMove);
+    st.addEventListener('pointerup', lbUp); st.addEventListener('pointercancel', lbUp);
+    st.addEventListener('wheel', e=>{ e.preventDefault(); lbZoom(LB.s * (e.deltaY<0 ? 1.2 : 1/1.2), e.clientX, e.clientY); }, {passive:false});
+    document.body.appendChild(el); LB.el = el;
+  }
+  LB.prevFocus = document.activeElement;
+  LB.el.classList.add('on'); document.body.classList.add('lb-open');
+  if (!LB.hist){ history.pushState({lb:1}, ''); LB.hist = true; }
+  lbShow(); setTimeout(()=>LB.el.querySelector('[data-lb="close"]').focus(), 30);
+}
+function lbShow(){
+  const el = LB.el, src = LB.list[LB.i], n = LB.list.length;
+  const img = el.querySelector('.lb-img'); img.src = src.src; img.alt = src.alt || '';
+  el.querySelector('.lb-n').textContent = n>1 ? `${LB.i+1} / ${n}` : '';
+  el.querySelector('.lb-prev').hidden = el.querySelector('.lb-next').hidden = n<2;
+  LB.s = 1; LB.x = 0; LB.y = 0; lbApply();
+}
+function lbApply(anim){ const img = LB.el.querySelector('.lb-img'); img.style.transition = anim ? 'transform .18s ease' : 'none'; img.style.transform = `translate(${LB.x}px,${LB.y}px) scale(${LB.s})`; LB.el.classList.toggle('zoomed', LB.s>1.01); }
+function lbGo(d){ const n = LB.list.length; if (n<2) return; LB.i = (LB.i + d + n) % n; lbShow(); }
+function lbClose(fromPop){
+  if (!LB.el?.classList.contains('on')) return;
+  LB.el.classList.remove('on'); document.body.classList.remove('lb-open'); LB.pts.clear();
+  if (LB.hist){ LB.hist = false; if (!fromPop) history.back(); }
+  LB.prevFocus?.focus?.();
+}
+/** Zoom rundt et punkt på skjermen (cx, cy), innenfor 1–5x. */
+function lbZoom(s, cx, cy, anim){
+  s = Math.min(5, Math.max(1, s));
+  const r = LB.el.querySelector('.lb-stage').getBoundingClientRect();
+  const ox = cx - (r.left + r.width/2), oy = cy - (r.top + r.height/2);
+  LB.x = ox - (ox - LB.x) * s / LB.s; LB.y = oy - (oy - LB.y) * s / LB.s; LB.s = s;
+  if (s===1){ LB.x = 0; LB.y = 0; }
+  lbApply(anim);
+}
+function lbDown(e){
+  e.currentTarget.setPointerCapture?.(e.pointerId);
+  LB.pts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (LB.pts.size===1){
+    LB.start = {x:e.clientX, y:e.clientY, tx:LB.x, ty:LB.y, t:Date.now()};
+    const now = Date.now();
+    if (now - LB.lastTap < 300){ lbZoom(LB.s>1.01 ? 1 : 2.5, e.clientX, e.clientY, true); LB.lastTap = 0; LB.start = null; }
+    else LB.lastTap = now;
+  } else if (LB.pts.size===2){
+    const [a,b] = [...LB.pts.values()];
+    LB.pinch = {d:Math.hypot(a.x-b.x, a.y-b.y), s:LB.s}; LB.start = null;
+  }
+}
+function lbMove(e){
+  if (!LB.pts.has(e.pointerId)) return;
+  LB.pts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (LB.pts.size===2 && LB.pinch){
+    const [a,b] = [...LB.pts.values()];
+    lbZoom(LB.pinch.s * Math.hypot(a.x-b.x, a.y-b.y) / LB.pinch.d, (a.x+b.x)/2, (a.y+b.y)/2);
+  } else if (LB.pts.size===1 && LB.start){
+    const dx = e.clientX - LB.start.x, dy = e.clientY - LB.start.y;
+    if (LB.s>1.01){ LB.x = LB.start.tx + dx; LB.y = LB.start.ty + dy; }
+    else { LB.x = dx; LB.y = Math.abs(dy) > Math.abs(dx) ? Math.max(0, dy) : 0; } // følger fingeren ved sveip
+    lbApply();
+  }
+}
+function lbUp(e){
+  LB.pts.delete(e.pointerId);
+  if (LB.pts.size<2) LB.pinch = null;
+  if (LB.pts.size || !LB.start) { if (!LB.pts.size && LB.s<=1.01){ LB.x=0; LB.y=0; lbApply(true); } return; }
+  const dx = e.clientX - LB.start.x, dy = e.clientY - LB.start.y; LB.start = null;
+  if (LB.s<=1.01){
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { lbGo(dx<0 ? 1 : -1); return; }
+    if (dy > 90 && dy > Math.abs(dx)) { lbClose(); return; }
+    LB.x = 0; LB.y = 0; lbApply(true);
+  }
+}
+addEventListener('popstate', ()=>{ if (LB.hist) lbClose(true); });
+document.addEventListener('keydown', e=>{
+  if (!LB.el?.classList.contains('on')) return;
+  if (e.key==='Escape'){ e.stopImmediatePropagation(); e.preventDefault(); lbClose(); }
+  else if (e.key==='ArrowRight'){ e.preventDefault(); lbGo(1); }
+  else if (e.key==='ArrowLeft'){ e.preventDefault(); lbGo(-1); }
+  else if (e.key==='+' || e.key==='='){ const r = innerWidth/2; lbZoom(LB.s*1.4, r, innerHeight/2, true); }
+  else if (e.key==='-'){ lbZoom(LB.s/1.4, innerWidth/2, innerHeight/2, true); }
+}, true);
+// Bilder i instruksjoner og hjelp åpnes i bildeviseren. Ctrl/Cmd-klikk åpner fortsatt i ny fane.
+document.addEventListener('click', e=>{
+  const a = e.target.closest?.('.ckimgs a'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault(); e.stopPropagation();
+  const links = [...a.closest('.ckimgs').querySelectorAll('a')];
+  lbOpen(links.map(x=>({src:x.getAttribute('href'), alt:x.querySelector('img')?.alt})), Math.max(0, links.indexOf(a)));
+}, true);

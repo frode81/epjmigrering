@@ -414,6 +414,9 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 - **Instruksjoner per sjekkpunkt:** under **Admin → Oppsett** kan hvert punkt få en instruksjonstekst og opptil fire bilder
   (PNG, JPEG eller WebP; skaleres ned i nettleseren og lagres i databasen, maks 600 kB per bilde). Når man migrerer, vises
   et **i**-ikon ved punktet som åpner instruksjonen i en dialogboks. Bilder som ingen punkter bruker, slettes når oppsettet lagres.
+- **Bildeviser:** trykk på et bilde i en instruksjon eller i hjelpen, så åpnes det i fullskjerm inne i appen (ikke ny fane).
+  Zoom med to fingre, dobbelttrykk, musehjul eller +/−; dra for å flytte. Sveip eller piltaster for neste bilde, sveip ned,
+  Esc eller Tilbake-knappen for å lukke. På små skjermer gir det mest å beskjære skjermbildet til den delen som gjelder.
 - **Kunngjøringer (koordinator):** **Admin → Kunngjøringer** legger inn korte meldinger som vises som banner øverst på
   migreringssiden for alle innloggede, med en gang (live). Type *Info* (blå) eller *Viktig* (gul), av/på uten å slette,
   og valgfritt tidspunkt da den skjules av seg selv. Hver medarbeider kan lukke en kunngjøring i sin nettleser; endres

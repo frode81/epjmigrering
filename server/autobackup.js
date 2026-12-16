@@ -2,7 +2,7 @@
 // Kopien tas med VACUUM INTO mens appen kjører (konsistent, uten å stoppe noe), skrives først til en .tmp-fil og
 // gis riktig navn når den er ferdig. Gamle kopier ryddes: de nyeste BACKUP_KEEP beholdes, pluss den nyeste kopien
 // fra hver av de siste BACKUP_KEEP_DAILY dagene.
-import { mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const NAME = /^epj-backup-(\d{8})-(\d{6})\.sqlite$/;
@@ -46,16 +46,30 @@ export function toDelete(names, keep, keepDaily) {
   return sorted.filter((n) => !save.has(n));
 }
 
+/** Forklaring når mappa ikke kan skrives til: oftest feil eier på vertsmappa, eller SELinux. */
+function skrivefeil(dir) {
+  let eier = '';
+  try { const st = statSync(dir); eier = ` Mappa eies av ${st.uid}:${st.gid}.`; } catch { /* ignorer */ }
+  const uid = process.getuid?.() ?? '?';
+  return `Mappa ${dir} kan ikke skrives til av appen (bruker ${uid}).${eier} Kjør «sudo chown ${uid}:${uid} <mappa på serveren>».` +
+    ' På servere med SELinux (Red Hat, Rocky, Alma …) legg i tillegg :z bak volumet, f.eks. -v /srv/epj-backup:/backup:z.';
+}
+
 /** Tar én kopi og rydder. Returnerer filnavnet. Kastes en feil, ligger ingen halvferdig kopi igjen. */
 export function runBackup(db, { dir, keep, keepDaily }, now = Date.now()) {
   mkdirSync(dir, { recursive: true });
+  try { accessSync(dir, constants.W_OK); } catch { throw new Error(skrivefeil(dir)); }
   const name = backupName(now);
   const tmp = join(dir, name + '.tmp');
   rmSync(tmp, { force: true });
   try {
     db.backupTo(tmp);
     renameSync(tmp, join(dir, name));
-  } catch (e) { rmSync(tmp, { force: true }); throw e; }
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    if (/unable to open|readonly|permission|EACCES|EPERM/i.test(e.message)) throw new Error(`${e.message}. ${skrivefeil(dir)}`);
+    throw e;
+  }
   for (const old of toDelete(readdirSync(dir), keep, keepDaily)) rmSync(join(dir, old), { force: true });
   return name;
 }

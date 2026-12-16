@@ -1059,7 +1059,7 @@ function migView(){
       ${d?`<button class="iconbtn" data-act="back" aria-label="Tilbake til hovedsiden">${IC2.back}</button>`:''}
       <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
-      ${hjelpBtn('iconbtn')}
+      ${hjelpBtn('iconbtn', S.me.role==='admin'?'medarbeider':'', 'migrer')}
     </div>
     <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
     ${kunngjBanner(t)}${body}${d?ckPanel():''}
@@ -2157,7 +2157,8 @@ function adminView(){
   </div>`;
 }
 /* ---- Hjelp: «?»-knappen viser hjelp tilpasset rollen. Koordinator endrer teksten under Admin → Hjelp ---- */
-function hjelpBtn(cls){ return `<button class="${cls}" data-act="hjelp" title="Hjelp" aria-label="Hjelp" aria-haspopup="dialog">${ICN.help}</button>`; }
+/** Hjelp-knapp. rolle: vis hjelpen for en annen rolle (bare koordinator). fra='migrer': på Migrer-siden ser koordinator medarbeiderhjelpen. */
+function hjelpBtn(cls, rolle='', fra=''){ return `<button class="${cls}" data-act="hjelp"${rolle?` data-rolle="${rolle}"`:''}${fra?` data-fra="${fra}"`:''} title="Hjelp" aria-label="Hjelp" aria-haspopup="dialog">${ICN.help}</button>`; }
 /** Enkel formatering av hjelpeteksten: «## » overskrift, «- » punkt i liste, ellers avsnitt. Alt escapes. */
 function hjelpHtml(tekst){
   const out = []; let ul = null, p = null;
@@ -2174,17 +2175,19 @@ function hjelpHtml(tekst){
   return `<div class="hjelp-txt">${out.join('')}</div>`;
 }
 function hjelpBilderHtml(bilder, alt){ return bilder?.length ? `<div class="ckimgs">${bilder.map((b,k)=>`<a href="/api/bilder/${esc(b)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(b)}" alt="${esc(alt)} – bilde ${k+1}" loading="lazy"></a>`).join('')}</div>` : ''; }
-async function openHjelp(rolle){
+async function openHjelp(rolle, fra){
   const r = rolle && S.me?.role==='admin' ? rolle : S.me?.role;
-  S.hjelp = {rolle:r, data:null}; render();
+  S.hjelp = {rolle:r, fra, data:null}; render();
   try{ const d = await api('GET', '/api/hjelp' + (r!==S.me.role ? '?rolle='+encodeURIComponent(r) : '')); if (S.hjelp?.rolle===r){ S.hjelp.data = d.hjelp; render(); setTimeout(()=>$('#hjelpDlg .iconbtn')?.focus(),30); } }
   catch(e){ S.hjelp = null; render(); handleWriteErr(e); }
 }
 function hjelpDialog(){
-  const h = S.hjelp, d = h.data, egen = h.rolle===S.me.role;
+  const h = S.hjelp, d = h.data, egen = h.rolle===S.me.role, mig = h.fra==='migrer' && !egen;
+  const kicker = mig ? 'Hjelp · Migrering' : `Hjelp · ${esc(ROLE_LABEL[h.rolle]||h.rolle)}${egen?'':' (forhåndsvisning)'}`;
+  const tittel = mig ? 'Slik migrerer du' : egen ? 'Hjelp for deg' : 'Slik ser '+esc((ROLE_LABEL[h.rolle]||h.rolle).toLowerCase())+' hjelpen';
   return `<div class="sheet-bg ckdlg-bg" data-key="hjelp-dlg" data-act="hjelpClose"><div class="sheet ckdlg" data-act="noop" id="hjelpDlg" role="dialog" aria-modal="true" aria-labelledby="hjelpH">
-    <div class="sheet-h"><div><div class="ckpanel-k">Hjelp · ${esc(ROLE_LABEL[h.rolle]||h.rolle)}${egen?'':' (forhåndsvisning)'}</div><h3 id="hjelpH">${egen?'Hjelp for deg':'Slik ser '+esc((ROLE_LABEL[h.rolle]||h.rolle).toLowerCase())+' hjelpen'}</h3></div><button class="iconbtn" data-act="hjelpClose" aria-label="Lukk hjelpen">${IC.close}</button></div>
-    <div class="sheet-b ckpanel-b">${d ? (hjelpHtml(d.tekst) + hjelpBilderHtml(d.bilder, 'Hjelp')) : '<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>'}</div>
+    <div class="sheet-h"><div><div class="ckpanel-k">${kicker}</div><h3 id="hjelpH">${tittel}</h3></div><button class="iconbtn" data-act="hjelpClose" aria-label="Lukk hjelpen">${IC.close}</button></div>
+    <div class="sheet-b ckpanel-b">${d ? (hjelpHtml(d.tekst) + hjelpBilderHtml(d.bilder, 'Hjelp')) : '<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>'}${mig&&d?`<p class="note-sm" style="margin:16px 0 0">Dette er hjelpen medarbeiderne ser. <button class="linkbtn" data-act="hjelp" data-rolle="${esc(S.me.role)}">Vis hjelp for koordinator</button></p>`:''}</div>
   </div></div>`;
 }
 async function loadHjelpAdmin(){
@@ -2630,7 +2633,7 @@ const ACT = {
   ckImgDel: t=>{ if (S.ckEdit){ S.ckEdit.bilder = (S.ckEdit.bilder||[]).filter(b=>b!==t.dataset.b); render(); } },
   ckEdit: t=>{ const i=+t.dataset.i, it=readCkInputs()[i]; if (!it) return; S.ckEdit = {i, info:it.info||'', bilder:[...(it.bilder||[])]}; render(); setTimeout(()=>$('#ckEditInfo')?.focus(),50); },
   ckEditClose: ()=>{ S.ckEdit = null; render(); },
-  hjelp: t=>openHjelp(t.dataset.rolle),
+  hjelp: t=>openHjelp(t.dataset.rolle, t.dataset.fra),
   byttRolle: t=>byttRolle(t.dataset.r),
   hjelpClose: ()=>{ S.hjelp = null; render(); },
   hjEdit: t=>{ const h = S.hjelpAdmin?.find(x=>x.rolle===t.dataset.rolle); if (!h) return; S.hjEdit = {rolle:h.rolle, tekst:h.tekst, bilder:[...h.bilder]}; render(); setTimeout(()=>$('#hjTekst')?.focus(),50); },

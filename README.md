@@ -422,7 +422,7 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   og valgfritt tidspunkt da den skjules av seg selv. Hver medarbeider kan lukke en kunngjøring i sin nettleser; endres
   den, vises den igjen. Ren tekst (ingen HTML), maks 500 tegn. Vises ikke på infoskjermene. Endringer logges.
 - **Hjelp («?»):** knappen ved siden av søk på Migrer-siden, øverst til høyre på de andre sidene (PC) og under Konto viser hjelp tilpasset rollen
-  man er logget inn med: medarbeider, kun lesing eller koordinator. Standardtekst i stikkordsform følger med. Koordinator
+  man er logget inn med: medarbeider, kun lesing eller koordinator. På Migrer-siden ser koordinator medarbeiderhjelpen (med lenke til sin egen). Standardtekst i stikkordsform følger med. Koordinator
   endrer teksten og legger til opptil fire bilder per rolle under **Admin → Hjelp**, med forhåndsvisning og «Tilbakestill»
   til standard. Enkel formatering: `## Overskrift` og `- punkt`. Ren tekst (ingen HTML), maks 4000 tegn. Endringer logges.
   Ingen databasemigrering: tekstene lagres i `settings`.

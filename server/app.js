@@ -14,6 +14,7 @@ import {
   ROLES, SESSION_MS, LOGIN_LINK_MS, COOKIE, hashPassword, verifyPassword, validatePassword, validateUsername,
   newToken, tokenHash, parseCookies, LoginLimiter, startPassword, usernameFrom,
 } from './auth.js';
+import { parseLoginConfig, roleFromClaims, EntraClient } from './entra.js';
 
 export { parseAllow } from './ip.js';
 export const CLAIM_MS = 60 * 60 * 1000; // reservasjon av en bruker: 60 min
@@ -109,6 +110,9 @@ export async function createApp(db, opts = {}) {
   // Ugyldig verdi stopper oppstarten. Global IP-begrensning settes på serveren, ikke i appen, så en feil ikke kan låse alle ute for godt.
   const allowIps = parseAllow(opts.allowIps ?? '').join(',');
   const limiter = new LoginLimiter(db, undefined, undefined, undefined, parseIpMax(opts.loginIpMax));
+  // Innloggingsmåte: passord, Microsoft Entra ID eller begge (se entra.js). Ugyldig oppsett stopper oppstarten.
+  const login = parseLoginConfig(opts.login || {});
+  const entra = login.entra ? new EntraClient(login.entra, opts.entraFetch) : null;
   // Notater og loggdetaljer krypteres i databasen når DATA_KEY er satt. Feil/manglende nøkkel stopper oppstart.
   const vault = await openVault(db, parseKey(opts.dataKey));
   const app = new Hono();
@@ -140,7 +144,7 @@ export async function createApp(db, opts = {}) {
   const config = async () => { const [tittel, sjekkliste] = await Promise.all([getSetting('tittel', ''), getSetting('sjekkliste', DEFAULT_CHECKS)]); return { tittel, sjekkliste }; };
   const avdMap = async () => Object.fromEntries((await db.all('SELECT id, navn FROM avdelinger')).map((a) => [a.id, { navn: a.navn }]));
   const userNames = async () => (await db.all('SELECT id, name, active FROM users')).map((u) => ({ id: u.id, name: u.name, active: !!u.active }));
-  const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, mustChange: !!u.must_change });
+  const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, mustChange: !!u.must_change, entra: !!u.entra_oid });
   const logEvent = (uid, bid, handling, detaljer) => db.run(
     'INSERT INTO logg(at, user_id, bruker_id, handling, detaljer, epj_id) VALUES (?, ?, ?, ?, ?, (SELECT epj_id FROM brukere WHERE id = ?))',
     [Date.now(), uid ?? null, bid ?? null, handling, detaljer == null ? null : vault.enc(JSON.stringify(detaljer)), bid ?? null]);
@@ -191,7 +195,7 @@ export async function createApp(db, opts = {}) {
   // Med HTTPS brukes __Host--prefikset: nettleseren godtar da bare cookien hvis den er Secure, på Path=/ og uten Domain.
   const cookieName = secureCookie ? '__Host-' + COOKIE : COOKIE;
   const cookieAttrs = `Path=/; HttpOnly; SameSite=Lax${secureCookie ? '; Secure' : ''}`;
-  const setCookie = (c, tok) => c.header('Set-Cookie', `${cookieName}=${tok}; ${cookieAttrs}; Max-Age=${SESSION_MS / 1000}`, { append: true });
+  const setCookie = (c, tok, ms = SESSION_MS) => c.header('Set-Cookie', `${cookieName}=${tok}; ${cookieAttrs}; Max-Age=${Math.floor(ms / 1000)}`, { append: true });
   const clearCookie = (c) => c.header('Set-Cookie', `${cookieName}=; ${cookieAttrs}; Max-Age=0`, { append: true });
 
   // Sesjon
@@ -204,21 +208,22 @@ export async function createApp(db, opts = {}) {
       const now = Date.now();
       if (s && s.expires_at > now && s.active) {
         c.set('user', s); c.set('sess', h);
-        // glidende utløp: forny når det er under halve levetiden igjen
-        if (s.expires_at - now < SESSION_MS / 2) { await db.run('UPDATE sessions SET expires_at = ? WHERE token = ?', [now + SESSION_MS, h]); setCookie(c, tok); }
+        // glidende utløp: forny når det er under halve levetiden igjen. Microsoft-innlogginger fornyes ikke: de varer
+        // ENTRA_OKT_TIMER, så en som er fjernet eller sperret i Entra ID ikke beholder tilgangen i ukevis.
+        if (!s.entra_oid && s.expires_at - now < SESSION_MS / 2) { await db.run('UPDATE sessions SET expires_at = ? WHERE token = ?', [now + SESSION_MS, h]); setCookie(c, tok); }
       } else if (s) await db.run('DELETE FROM sessions WHERE token = ?', [h]);
     }
     return next();
   });
 
-  async function startSession(c, uid) {
+  async function startSession(c, uid, ms = SESSION_MS) {
     const tok = newToken(), now = Date.now();
     await db.batch([
-      ['INSERT INTO sessions(token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)', [tokenHash(tok), uid, now, now + SESSION_MS]],
+      ['INSERT INTO sessions(token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)', [tokenHash(tok), uid, now, now + ms]],
       ['UPDATE users SET last_login = ? WHERE id = ?', [now, uid]],
       ['DELETE FROM sessions WHERE expires_at < ?', [now]], // rydd utløpte økter
     ]);
-    setCookie(c, tok);
+    setCookie(c, tok, ms);
   }
 
   // Har kontoen fått et startpassord, må personen velge eget passord før noe annet (bare /api/me/password er åpent).
@@ -233,10 +238,19 @@ export async function createApp(db, opts = {}) {
   const tooMany = (msg) => new HttpError(429, msg || 'For mange forsøk. Vent 15 minutter og prøv igjen.', 'rate_limited');
 
   /* ---------------- autentisering ---------------- */
-  app.get('/api/me', async (c) => c.json({ user: publicUser(c.get('user')), setupNeeded: (await db.get('SELECT COUNT(*) n FROM users')).n === 0, serverNow: Date.now() }));
+  // login: hvilke innloggingsmåter som er slått på, så innloggingssiden viser riktige knapper.
+  // Førstegangsoppsett med passord finnes ikke når bare Microsoft er slått på: da blir den første med rollen Koordinator i Entra ID koordinator.
+  app.get('/api/me', async (c) => c.json({
+    user: publicUser(c.get('user')),
+    setupNeeded: login.passord && (await db.get('SELECT COUNT(*) n FROM users')).n === 0,
+    login: { passord: login.passord, entra: !!entra },
+    serverNow: Date.now(),
+  }));
+  const passordAv = () => new HttpError(403, 'Innlogging med passord er slått av. Bruk «Logg inn med Microsoft».', 'password_disabled');
 
   // Første oppstart: opprett første koordinator (kun når det ikke finnes noen brukere).
   app.post('/api/setup', async (c) => {
+    if (!login.passord) throw passordAv();
     const { username, name, password } = bodyOf(c);
     const navn = cleanName(name || '');
     const err = validateUsername(username) || validatePassword(password) || (!navn ? 'Skriv inn navn.' : null);
@@ -254,6 +268,7 @@ export async function createApp(db, opts = {}) {
   });
 
   app.post('/api/login', async (c) => {
+    if (!login.passord) throw passordAv();
     const { username, password } = bodyOf(c);
     const ip = ipOf(c);
     // Samme normaliserte brukernavn brukes både i begrensningen og i oppslaget. Ellers kunne « admin», «admin » osv.
@@ -272,6 +287,7 @@ export async function createApp(db, opts = {}) {
 
   // Innlogging med engangslenke/QR-kode (laget av koordinator). Tokenet brukes én gang.
   app.post('/api/login-link', async (c) => {
+    if (!login.passord) throw passordAv();
     const { token } = bodyOf(c);
     const ip = ipOf(c);
     if (!(await limiter.take(ip, 'lenke'))) throw tooMany();
@@ -282,6 +298,7 @@ export async function createApp(db, opts = {}) {
     if (!t || t.expires_at < Date.now()) throw await invalid();
     const u = await db.get('SELECT * FROM users WHERE id = ?', [t.user_id]);
     if (!u || !u.active) throw new HttpError(401, 'Kontoen er deaktivert.', 'bad_link');
+    if (u.entra_oid) throw await invalid(); // kontoen er koblet til Microsoft etter at lenken ble laget
     await limiter.ok(ip, 'lenke');
     await startSession(c, u.id);
     await logEvent(u.id, null, 'innlogging med lenke');
@@ -297,8 +314,98 @@ export async function createApp(db, opts = {}) {
     return c.json({ ok: true });
   });
 
+  /* ---------------- Microsoft Entra ID ---------------- */
+  if (entra) {
+    const OIDC_COOKIE = secureCookie ? '__Host-epjmig_oidc' : 'epjmig_oidc';
+    const oidcCookie = (c, val, maxAge) => c.header('Set-Cookie', `${OIDC_COOKIE}=${val}; ${cookieAttrs}; Max-Age=${maxAge}`, { append: true });
+    // Adressen Microsoft sender personen tilbake til. Må stå som «Redirect URI» i app-registreringen.
+    const redirectUri = (c) => {
+      if (login.entra.publicUrl) return login.entra.publicUrl + '/api/auth/entra/callback';
+      const o = new URL(c.req.url).origin;
+      return (secureCookie ? o.replace(/^http:/, 'https:') : o) + '/api/auth/entra/callback';
+    };
+    // Feil vises på innloggingssiden (?entra=<kode>); detaljene står bare i serverloggen.
+    const fail = (c, code) => { oidcCookie(c, '', 0); return c.redirect('/?entra=' + code, 302); };
+
+    app.get('/api/auth/entra/start', (c) => {
+      const { url, cookie } = entra.start(redirectUri(c));
+      oidcCookie(c, cookie, 600); // 10 minutter til å logge inn hos Microsoft
+      return c.redirect(url, 302);
+    });
+
+    app.get('/api/auth/entra/callback', async (c) => {
+      const q = c.req.query();
+      if (q.error) { console.warn('Entra ID:', q.error, String(q.error_description || '').split('\n')[0]); return fail(c, q.error === 'access_denied' ? 'avbrutt' : 'feil'); }
+      const ip = ipOf(c);
+      if (!(await limiter.take(ip, 'entra'))) return fail(c, 'forsok');
+      let id;
+      try {
+        id = await entra.finish({ code: q.code, state: q.state, cookie: parseCookies(c.req.header('cookie'))[OIDC_COOKIE], redirectUri: redirectUri(c) });
+      } catch (e) { console.warn('Entra ID-innlogging feilet:', e?.message || e); return fail(c, 'feil'); }
+      const role = roleFromClaims(id.roles);
+      if (!role) return fail(c, 'ingen-rolle');
+      const name = cleanName(id.name) || id.upn || 'Ukjent navn';
+      let u = await db.get('SELECT * FROM users WHERE entra_oid = ?', [id.oid]);
+      if (!u) u = await linkOrCreate(id, role, name);
+      else if (u.role !== role || u.name !== name) {
+        await db.run('UPDATE users SET role = ?, name = ? WHERE id = ?', [role, name, u.id]);
+        if (u.role !== role) await logEvent(u.id, null, 'rolle fra Entra ID', { fra: u.role, til: role });
+        u = { ...u, role, name };
+        await hub.broadcast({ t: 'users', users: await userNames() });
+        await hub.me(u.id);
+      }
+      if (!u.active) return fail(c, 'deaktivert');
+      await limiter.ok(ip, 'entra');
+      oidcCookie(c, '', 0);
+      await startSession(c, u.id, login.entra.sessionMs);
+      await logEvent(u.id, null, 'innlogging med Microsoft');
+      return c.redirect('/', 302);
+    });
+
+    /**
+     * Første Microsoft-innlogging for en person. Finnes det en konto uten Microsoft-kobling med brukernavn lik personens
+     * UPN/e-post, eller lik delen før @ (kari.nordmann@kommune.no → kari.nordmann), kobles den, slik at historikken
+     * følger med. Passordet og innloggingslenkene til kontoen slutter da å virke. Ellers opprettes en ny konto.
+     */
+    async function linkOrCreate(id, role, name) {
+      const local = id.upn.includes('@') ? id.upn.split('@')[0] : '';
+      for (const cand of [id.upn, id.email, local].filter((x, i, a) => x && a.indexOf(x) === i)) {
+        const u = await db.get('SELECT * FROM users WHERE username = ? AND entra_oid IS NULL', [cand]);
+        if (!u) continue;
+        const r = await db.run("UPDATE users SET entra_oid = ?, pw = '!entra', must_change = 0, role = ?, name = ? WHERE id = ? AND entra_oid IS NULL", [id.oid, role, name, u.id]);
+        if (!r.changes) break; // en samtidig innlogging rakk det først
+        await db.batch([['DELETE FROM login_tokens WHERE user_id = ?', [u.id]], ['DELETE FROM sessions WHERE user_id = ?', [u.id]]]);
+        await hub.kick(u.id);
+        await logEvent(u.id, null, 'konto koblet til Microsoft', { brukernavn: u.username, rolle: role });
+        await hub.broadcast({ t: 'users', users: await userNames() });
+        return db.get('SELECT * FROM users WHERE id = ?', [u.id]);
+      }
+      const existing = await db.get('SELECT * FROM users WHERE entra_oid = ?', [id.oid]);
+      if (existing) return existing;
+      const taken = async (n) => !!(await db.get('SELECT 1 FROM users WHERE username = ?', [n]));
+      let base = !validateUsername(id.upn) ? id.upn : usernameFrom(name);
+      if (base.length < 2) base = 'bruker';
+      let username = base;
+      for (let n = 2; await taken(username); n++) username = base.slice(0, 55) + n;
+      try {
+        await db.run("INSERT INTO users(username, name, pw, role, active, created_at, entra_oid) VALUES (?, ?, '!entra', ?, 1, ?, ?)", [username, name, role, Date.now(), id.oid]);
+      } catch (e) {
+        const again = await db.get('SELECT * FROM users WHERE entra_oid = ?', [id.oid]); // samtidig første innlogging
+        if (again) return again;
+        throw e;
+      }
+      const u = await db.get('SELECT * FROM users WHERE entra_oid = ?', [id.oid]);
+      await logEvent(u.id, null, 'konto opprettet fra Microsoft', { brukernavn: username, rolle: role });
+      await hub.broadcast({ t: 'users', users: await userNames() });
+      return u;
+    }
+  }
+
+  const microsoftKonto = () => conflict('Kontoen logger inn med Microsoft. Passord og rolle styres i Entra ID.');
+
   app.post('/api/me/password', auth, async (c) => {
     const me = c.get('user');
+    if (me.entra_oid) throw microsoftKonto();
     const { current, password } = bodyOf(c);
     const lk = 'passord' + me.id, ip = ipOf(c);
     if (!(await limiter.take(ip, lk))) throw tooMany();
@@ -1004,7 +1111,7 @@ export async function createApp(db, opts = {}) {
   app.get('/api/users', auth, admin, async (c) => {
     const [counts, users, presence, brukt] = await Promise.all([
       db.all(`SELECT done_by id, COUNT(*) n FROM brukere WHERE status IN ('ferdig','avvik') AND done_by IS NOT NULL GROUP BY done_by`),
-      db.all('SELECT id, username, name, role, active, created_at, last_login FROM users ORDER BY name COLLATE NOCASE'),
+      db.all('SELECT id, username, name, role, active, created_at, last_login, entra_oid FROM users ORDER BY name COLLATE NOCASE'),
       hub.presence(),
       db.all(`SELECT claim_by id FROM brukere WHERE claim_by IS NOT NULL UNION SELECT done_by FROM brukere WHERE done_by IS NOT NULL
         UNION SELECT user_id FROM logg WHERE epj_id IS NOT NULL AND user_id IS NOT NULL`),
@@ -1012,7 +1119,7 @@ export async function createApp(db, opts = {}) {
     const done = Object.fromEntries(counts.map((r) => [r.id, r.n]));
     const aktiv = new Set(brukt.map((r) => r.id));
     // «Online» = har appen åpen nå (aktiv live-forbindelse). Skjermlenker teller ikke.
-    return c.json({ users: users.map((u) => { const conns = u.active ? presence.users[u.id] || [] : []; return { ...u, active: !!u.active, behandlet: done[u.id] || 0, ubrukt: !aktiv.has(u.id), online: conns.length > 0, conns }; }) });
+    return c.json({ users: users.map((u) => { const conns = u.active ? presence.users[u.id] || [] : []; const { entra_oid, ...rest } = u; return { ...rest, entra: !!entra_oid, active: !!u.active, behandlet: done[u.id] || 0, ubrukt: !aktiv.has(u.id), online: conns.length > 0, conns }; }) });
   });
 
   app.post('/api/users', auth, admin, async (c) => {
@@ -1089,8 +1196,8 @@ export async function createApp(db, opts = {}) {
     const out = [];
     for (const id of new Set(ids.map(Number))) {
       if (!Number.isInteger(id) || id === me.id) continue; // eget passord byttes under Konto
-      const u = await db.get('SELECT id, name, username, role, active FROM users WHERE id = ?', [id]);
-      if (!u || !u.active) continue;
+      const u = await db.get('SELECT id, name, username, role, active, entra_oid FROM users WHERE id = ?', [id]);
+      if (!u || !u.active || u.entra_oid) continue; // Microsoft-kontoer har ikke passord i appen
       const password = startPassword();
       await db.batch([
         ['UPDATE users SET pw = ?, must_change = 1 WHERE id = ?', [await hashPassword(password), id]],
@@ -1143,6 +1250,8 @@ export async function createApp(db, opts = {}) {
   app.post('/api/users/:id/login-link', auth, admin, async (c) => {
     const id = Number(c.req.param('id'));
     const u = await userById(id);
+    if (!login.passord) throw passordAv();
+    if (u.entra_oid) throw microsoftKonto();
     if (!u.active) throw conflict('Kontoen er deaktivert.');
     const tok = newToken(), now = Date.now();
     await db.batch([
@@ -1159,6 +1268,7 @@ export async function createApp(db, opts = {}) {
     const id = Number(c.req.param('id'));
     const u = await userById(id);
     const { name, role, active, password } = bodyOf(c);
+    if (u.entra_oid && ((role !== undefined && role !== u.role) || password !== undefined || name !== undefined)) throw microsoftKonto();
     const upd = {};
     if (name !== undefined) { const navn = cleanName(name); if (!navn) throw bad('Skriv inn navn.'); upd.name = navn; }
     if (role !== undefined) { if (!ROLES.includes(role)) throw bad('Ugyldig rolle.'); upd.role = role; }

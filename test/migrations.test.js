@@ -41,7 +41,7 @@ test('eksisterende database uten schema_migrations: 0001 kjører trygt og føres
   raw.prepare("INSERT INTO avdelinger(id, navn) VALUES (1, 'A')").run();
   raw.prepare("INSERT INTO brukere(epj_id, avd_id, rad, import_at, updated_at) VALUES ('S-1', 1, 1, 0, 0)").run();
   runMigrations(raw);
-  assert.deepEqual(versions(raw), ['0001_init', '0002_index', '0003_delvis_status', '0004_sjekk_av', '0005_tidsbruk', '0006_maa_bytte_passord', '0007_logg_user_idx', '0008_bilder', '0009_kunngjoringer', '0010_avvik_kvittering']);
+  assert.deepEqual(versions(raw), ['0001_init', '0002_index', '0003_delvis_status', '0004_sjekk_av', '0005_tidsbruk', '0006_maa_bytte_passord', '0007_logg_user_idx', '0008_bilder', '0009_kunngjoringer', '0010_avvik_kvittering', '0011_entra']);
   assert.equal(raw.prepare("SELECT COUNT(*) n FROM brukere").get().n, 1); // data er urørt
   assert.ok(raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'brukere_ny_rad'").get());
   raw.close();
@@ -53,7 +53,7 @@ test('openDb: en fil åpnet to ganger (to oppstarter) gir samme skjema og ingen 
   try {
     openDb(file).close();
     const db = openDb(file);
-    assert.deepEqual(versions(db.raw), ['0001_init', '0002_index', '0003_delvis_status', '0004_sjekk_av', '0005_tidsbruk', '0006_maa_bytte_passord', '0007_logg_user_idx', '0008_bilder', '0009_kunngjoringer', '0010_avvik_kvittering']);
+    assert.deepEqual(versions(db.raw), ['0001_init', '0002_index', '0003_delvis_status', '0004_sjekk_av', '0005_tidsbruk', '0006_maa_bytte_passord', '0007_logg_user_idx', '0008_bilder', '0009_kunngjoringer', '0010_avvik_kvittering', '0011_entra']);
     db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

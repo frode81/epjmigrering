@@ -448,7 +448,7 @@ async function copyId(txt){
   const el=$('#idVal'); if(el){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}
   toast('Marker og kopier ID-en manuelt');
 }
-const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', delvis:'Markerte delvis ferdig', avvik:'Registrerte avvik', 'frigjort':'La tilbake i køen (koordinator)', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten', 'avvik kvittert':'Kvitterte ut avviket', 'avvik åpnet igjen':'Angret kvitteringen av avviket'};
+const LOG_LABEL = {reservert:'Reserverte', overtatt:'Overtok', 'gjenåpnet':'Gjenåpnet', ferdig:'Markerte ferdig', delvis:'Markerte delvis ferdig', avvik:'Registrerte avvik', 'frigjort':'La tilbake i køen (koordinator)', 'lagt tilbake':'La tilbake i køen', 'notat endret':'Endret notatet', 'sjekkliste endret':'Endret sjekklisten', 'avvik kvittert':'Kvitterte ut avviket', 'avvik åpnet igjen':'Angret kvitteringen av avviket', 'innlogging med Microsoft':'Logget inn med Microsoft', 'konto koblet til Microsoft':'Kontoen ble koblet til Microsoft', 'konto opprettet fra Microsoft':'Kontoen ble opprettet ved første Microsoft-innlogging', 'rolle fra Entra ID':'Fikk ny rolle fra Entra ID'};
 async function showHistory(id){
   const d = S.data.get(id); if (!d) return;
   try{
@@ -641,6 +641,15 @@ function loadingView(){
 }
 
 /* ---------- INNLOGGING / FØRSTE OPPSETT ---------- */
+const MS_LOGO = '<svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true" style="flex:none"><path fill="#f25022" d="M1 1h9v9H1z"/><path fill="#7fba00" d="M11 1h9v9h-9z"/><path fill="#00a4ef" d="M1 11h9v9H1z"/><path fill="#ffb900" d="M11 11h9v9h-9z"/></svg>';
+/** Feilkoder fra Microsoft-innloggingen (?entra=<kode>, satt av serveren). */
+const ENTRA_ERR = {
+  'ingen-rolle': 'Du er logget inn hos Microsoft, men har ikke fått en rolle i EPJ-migrering. Be IT eller koordinatoren om tilgang.',
+  deaktivert: 'Kontoen din er deaktivert i EPJ-migrering. Kontakt koordinatoren.',
+  avbrutt: 'Innloggingen hos Microsoft ble avbrutt.',
+  forsok: 'For mange forsøk. Vent 15 minutter og prøv igjen.',
+  feil: 'Innloggingen med Microsoft mislyktes. Prøv igjen. Skjer det igjen, kontakt koordinatoren.',
+};
 function authView(){
   const err = S.authErr ? `<div class="err" role="alert">${esc(S.authErr)}</div>` : '';
   if (S.setupNeeded) return `<div class="auth fade" data-key="v-setup"><div class="card">
@@ -653,12 +662,22 @@ function authView(){
       <div class="field"><label for="sPw">Passord <span class="muted" style="font-weight:400">(minst 8 tegn)</span></label><input class="input" id="sPw" name="password" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
       <div class="field"><label for="sPw2">Gjenta passord</label><input class="input" id="sPw2" name="password2" type="password" data-keep required minlength="8" autocomplete="new-password"></div>
       <button class="btn primary" type="submit" ${S.authBusy?'disabled':''}>${S.authBusy?'Oppretter…':'Opprett koordinator og logg inn'}</button>
-    </form></div></div>`;
+    </form>${S.login?.entra?`<div class="or"><span>eller</span></div><a class="btn tint ms-btn" style="margin-top:0" href="/api/auth/entra/start">${MS_LOGO} Logg inn med Microsoft</a>
+    <p class="note-sm auth-foot">Med Microsoft blir den første som har rollen Koordinator i Entra ID koordinator. Lag gjerne også en koordinator med passord her, som reserve.</p>`:''}</div></div>`;
+  const L = S.login || {passord:true, entra:false};
+  const ms = L.entra ? `<a class="btn ${L.passord?'tint':'primary'} ms-btn" href="/api/auth/entra/start" data-key="ms">${MS_LOGO} Logg inn med Microsoft</a>` : '';
+  if (!L.passord) return `<div class="auth login fade" data-key="v-login"><div class="card">
+    <div class="logo">${IC.logo}</div>
+    <h1>EPJ-migrering</h1>
+    <p class="sub">Logg inn med jobbkontoen din</p>${err}
+    ${ms}
+    <p class="note-sm auth-foot">Får du ikke logget inn? Be IT eller koordinatoren om å gi deg en rolle i EPJ-migrering.</p></div></div>`;
   return `<div class="auth login fade" data-key="v-login"><div class="card">
     <div class="logo">${IC.logo}</div>
     <h1>EPJ-migrering</h1>
     <p class="sub">Logg inn for å fortsette</p>
-    <form data-form="login" autocomplete="on">${err}
+    ${L.entra?`${err}${ms}<div class="or"><span>eller med brukernavn</span></div>`:''}
+    <form data-form="login" autocomplete="on">${L.entra?'':err}
       <div class="field"><label for="lUser">Brukernavn</label><input class="input" id="lUser" name="username" placeholder="Brukernavn" data-keep required autocomplete="username" autocapitalize="off" spellcheck="false"></div>
       <div class="field"><label for="lPw">Passord</label><input class="input" id="lPw" name="password" type="password" placeholder="Passord" data-keep required autocomplete="current-password"></div>
       <button class="btn primary" type="submit" ${S.authBusy?'disabled':''}>${S.authBusy?'Logger inn…':'Logg inn'}</button>
@@ -781,7 +800,10 @@ function kontoView(){
       <div class="segctl" role="radiogroup" aria-label="Utseende">${THEMES.map(([v,l])=>`<button role="radio" aria-checked="${themePref()===v}" class="${themePref()===v?'on':''}" data-act="theme" data-t="${v}">${l}</button>`).join('')}</div>
       <p class="note-sm" style="margin:10px 0 0">Lys eller mørk, eller følg innstillingen på enheten.</p>
     </div>
-    <div class="card pad">
+    ${me.entra?`<div class="card pad">
+      <h2>Innlogging</h2>
+      <p class="note-sm" style="margin:0">Du logger inn med Microsoft-kontoen din. Passord, tofaktor og rolle styres i kommunens Entra ID, ikke her.</p>
+    </div>`:`<div class="card pad">
       <h2>Bytt passord</h2>
       <form data-form="password">${m?`<div class="${m.ok?'infobox':'err'}" style="margin:0 0 12px">${esc(m.text)}</div>`:''}
         <input type="text" name="username" value="${esc(me.username)}" autocomplete="username" class="hidden" data-keep>
@@ -791,7 +813,7 @@ function kontoView(){
         <button class="btn primary" type="submit" style="width:100%">Lagre nytt passord</button>
       </form>
       <p class="note-sm">Andre enheter der du er innlogget, blir logget ut.</p>
-    </div></div>
+    </div>`}</div>
     <div class="card pad konto-hist">
       <h2>Min historikk</h2>
       <p class="sub" style="margin-top:-4px">Hva du selv har gjort med hvilke gamle EPJ-ID-er. Nyeste først.</p>
@@ -1725,23 +1747,23 @@ function usersCard(){
       : u.online ? '<span class="pill-on"><span class="dot on"></span>Online</span>'
       : '<span class="pill-off"><span class="dot"></span>Offline</span>';
     return `<tr class="${u.active?'':'off'}" data-key="u${u.id}">
-      <td class="c-name"><b style="font-weight:600">${esc(u.name)}</b>${me?' <span class="muted">(deg)</span>':''}<div class="rsub">${esc(u.username)}</div></td>
-      <td class="c-role"><select class="input" data-chg="uRole" data-uid="${u.id}" ${u.active?'':'disabled'} aria-label="Rolle for ${esc(u.name)}">${roleOpts(u.role)}</select></td>
+      <td class="c-name"><b style="font-weight:600">${esc(u.name)}</b>${me?' <span class="muted">(deg)</span>':''}<div class="rsub">${u.entra?`<span class="ms-tag" title="Logger inn med Microsoft (Entra ID)">${MS_LOGO.replace(/18/g,'11')} Microsoft</span> `:''}${esc(u.username)}</div></td>
+      <td class="c-role"><select class="input" data-chg="uRole" data-uid="${u.id}" ${u.active&&!u.entra?'':'disabled'} ${u.entra?'title="Rollen styres i Entra ID"':''} aria-label="Rolle for ${esc(u.name)}">${roleOpts(u.role)}</select></td>
       <td class="c-status">${status}</td>
       <td data-l="IP-adresse">${c?`${ipSpan(c.ip,'ukjent')}${u.conns.length>1?` <span class="rsub">+${u.conns.length-1}</span>`:''}`:'<span class="rsub">–</span>'}</td>
       <td data-l="Enhet">${c?esc(c.device):'<span class="rsub">–</span>'}</td>
       <td class="r num" data-l="Behandlet">${fmt(u.behandlet)}</td>
       <td class="rsub" data-l="Sist innlogget">${u.online?'Nå':(u.last_login?timeStr(u.last_login):'Aldri innlogget')}</td>
       <td class="r c-act"><div class="ibtns" style="justify-content:flex-end">
-        <button class="ibtn" data-act="uLink" data-uid="${u.id}" ${u.active?'':'disabled'} data-tip="Innloggingslenke / QR-kode" aria-label="Innloggingslenke for ${esc(u.name)}">${ICN.qr}</button>
-        <button class="ibtn" data-act="uPw" data-uid="${u.id}" data-tip="Sett nytt passord" aria-label="Nytt passord for ${esc(u.name)}">${ICN.key}</button>
+        ${u.entra?'':`${S.login?.passord===false?'':`<button class="ibtn" data-act="uLink" data-uid="${u.id}" ${u.active?'':'disabled'} data-tip="Innloggingslenke / QR-kode" aria-label="Innloggingslenke for ${esc(u.name)}">${ICN.qr}</button>`}
+        <button class="ibtn" data-act="uPw" data-uid="${u.id}" data-tip="Sett nytt passord" aria-label="Nytt passord for ${esc(u.name)}">${ICN.key}</button>`}
         ${!me&&u.ubrukt?`<button class="ibtn danger" data-act="uDel" data-uid="${u.id}" data-tip="Slett kontoen (ingen registrert arbeid)" aria-label="Slett ${esc(u.name)}">${IC.trash}</button>`:''}
         ${me?'':`<button class="ibtn ${u.active?'danger':''}" data-act="uActive" data-uid="${u.id}" data-tip="${u.active?'Deaktiver kontoen':'Aktiver kontoen'}" aria-label="${u.active?'Deaktiver':'Aktiver'} ${esc(u.name)}">${u.active?ICN.block:IC.check}</button>`}
       </div></td></tr>`;
   };
   return `<div class="card pad">
     <h2>Medarbeidere og tilgang</h2>
-    <p class="sub" style="margin-top:-4px;line-height:1.6">Opprett en konto per person. <b>Medarbeider</b> kan migrere, <b>Kun lesing</b> kan se status, <b>Koordinator</b> har full tilgang. Del adressen <code>${esc(location.origin)}/#migrer</code> (mobil) eller <code>${esc(location.origin)}/#dashboard</code> (oversikt). For skjermer uten innlogging, se fanen Infoskjerm.</p>
+    <p class="sub" style="margin-top:-4px;line-height:1.6">Opprett en konto per person. <b>Medarbeider</b> kan migrere, <b>Kun lesing</b> kan se status, <b>Koordinator</b> har full tilgang. Del adressen <code>${esc(location.origin)}/#migrer</code> (mobil) eller <code>${esc(location.origin)}/#dashboard</code> (oversikt). For skjermer uten innlogging, se fanen Infoskjerm.${S.login?.entra?` <b>Microsoft-innlogging er slått på${S.login.passord?' (i tillegg til passord)':''}.</b> Kontoer opprettes automatisk første gang noen med en rolle i Entra ID logger inn, og en konto med brukernavn lik personens e-post eller delen før @ kobles til Microsoft.`:''}</p>
     ${S.newUserOpen?`<form data-form="newUser" class="newuser">
       <h3 style="margin:0 0 12px;font-size:16px">Ny konto</h3>
       <div class="two">
@@ -2628,6 +2650,9 @@ fitFullscreen();
     setInterval(()=>{ if (!S.screenErr) loadState().catch(()=>{}); }, 60000); // sikkerhetsnett hvis live-strømmen stopper
     return;
   }
+  // Svar fra Microsoft-innloggingen: ?entra=<feilkode>. Fjernes fra adressefeltet med en gang.
+  const ent = new URLSearchParams(location.search).get('entra');
+  if (ent){ S.authErr = ENTRA_ERR[ent] || ENTRA_ERR.feil; history.replaceState(null,'',location.pathname+location.hash); }
   // Innlogging via engangslenke/QR: #inn=<token>. Fjern tokenet fra adressefeltet før noe annet skjer.
   const m = /^#inn=([A-Za-z0-9_-]{20,100})$/.exec(location.hash);
   if (m){
@@ -2638,7 +2663,7 @@ fitFullscreen();
   for (let i=0;;i++){
     try{
       const r = await api('GET','/api/me');
-      S.authChecked = true; S.setupNeeded = r.setupNeeded;
+      S.authChecked = true; S.setupNeeded = r.setupNeeded; S.login = r.login;
       if (r.user){ await afterLogin(r.user); }
       else { setLive('','Ikke innlogget'); render(); }
       return;

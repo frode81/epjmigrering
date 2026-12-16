@@ -14,6 +14,12 @@ const DB_FILE = process.env.DB_FILE || './data/epj-migrering.sqlite';
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const loopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 
+/** Innloggingsinnstillingene (se entra.js). Klienthemmeligheten kan ligge i en fil (ENTRA_CLIENT_SECRET_FILE), som DATA_KEY. */
+const loginEnv = () => ({
+  ...process.env,
+  ENTRA_CLIENT_SECRET: process.env.ENTRA_CLIENT_SECRET_FILE ? readFileSync(process.env.ENTRA_CLIENT_SECRET_FILE, 'utf8').trim() : process.env.ENTRA_CLIENT_SECRET,
+});
+
 let db, app, server, stopBackup = () => {};
 try {
   const dataKey = process.env.DATA_KEY_FILE ? readFileSync(process.env.DATA_KEY_FILE, 'utf8') : process.env.DATA_KEY;
@@ -29,6 +35,7 @@ try {
     trustProxy: process.env.TRUST_PROXY,
     allowIps: process.env.ALLOW_IPS,
     loginIpMax: process.env.LOGIN_IP_MAX,
+    login: loginEnv(),
     tz: process.env.TZ || 'Europe/Oslo',
   });
   const backup = backupConfig();

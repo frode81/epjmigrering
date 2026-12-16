@@ -614,7 +614,7 @@ function render(){
   const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}"${v.n?` aria-label="${v.t}, ${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}"`:''}>${v.i}<span>${v.t}</span>${v.n?`<b class="navcnt num" title="${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}" aria-hidden="true">${v.n>99?'99+':v.n}</b>`:''}</a>`).join('');
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
   $('#bnav').classList.toggle('hidden', !loggedIn || !!S.me.mustChange);
-  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
+  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange||S.view==='migrer'?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
   morph($('#banner'), loggedIn && S.me.ekteRolle && !S.screen ? rolleStripe() : '');
   const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
   document.title = (t ? t+' · ' : '') + 'EPJ-migrering';

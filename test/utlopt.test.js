@@ -1,8 +1,7 @@
 // Utløpt reservasjon: «Fortsett» (extend) virker når ingen andre har tatt brukeren, og «Hent neste» gir ikke tilbake den samme.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, db;
 const ck = {};
@@ -20,7 +19,7 @@ async function raw(method, path, cookie, body) {
 const login = async (username, password) => (await raw('POST', '/api/login', null, { username, password })).cookie;
 
 before(async () => {
-  db = openDb(':memory:');
+  db = await testDb();
   t = await startApp(db);
   ck.admin = (await raw('POST', '/api/setup', null, { username: 'adm', name: 'Ada Koordinator', password: 'passord123' })).cookie;
   for (const u of ['kari', 'ola']) {

@@ -66,7 +66,7 @@ flowchart LR
 
     subgraph Docker["Docker / Node.js"]
         N["server/index.js<br/>Hono + @hono/node-server"]
-        SQ[("SQLite-fil<br/>/data")]
+        SQ[("SQLite-fil /data<br/>eller PostgreSQL")]
         SSE1["SSE i prosessen<br/>(hub.js)"]
     end
 
@@ -94,13 +94,13 @@ flowchart LR
 | Kjerne | `server/app.js` | API-ruter, roller, reservasjon, tidsbruk, import av brukere og kontoer, rapport, migreringsliste, instruksjoner og bilder, kunngjøringer, eksport, sikkerhetskopi |
 | Innlogging | `server/auth.js` | Passord (scrypt), sesjoner, engangslenker, innloggingsbegrensning |
 | Kryptering | `server/vault.js` | Notater og loggdetaljer krypteres med AES-256-GCM (`DATA_KEY`) |
-| Database | `server/db.js` / `server/d1.js` | Samme grensesnitt mot SQLite og D1 |
+| Database | `server/db.js` / `server/pg.js` / `server/d1.js` | Samme grensesnitt mot SQLite, PostgreSQL og D1. `server/open.js` velger SQLite eller PostgreSQL (`DATABASE_URL`) |
 | Automatisk backup | `server/autobackup.js` | Kopi av SQLite-databasen hver time til `BACKUP_DIR`, med rydding (kun Docker/Node) |
 | Sanntid | `server/hub.js` | Server-Sent Events til alle åpne skjermer og brukere |
-| Skjema | `migrations/*.sql` | Felles databaseskjema for begge driftsformer. Filene kjøres i navnerekkefølge, hver bare én gang |
+| Skjema | `migrations/*.sql`, `migrations/postgres/*.sql` | Databaseskjema for SQLite/D1 og for PostgreSQL. Filene kjøres i navnerekkefølge, hver bare én gang |
 | Klient | `public/app.js`, `public/styles.css` | Hele brukergrensesnittet, uten byggesteg for Docker |
 | Excel | `vendor/xlsx-0.20.3.tgz` | SheetJS for import og eksport av Excel, lagret i repoet fordi den ikke publiseres på npm |
-| Tester | `test/*.test.js` | node:test mot en SQLite-database i minnet. Kjøres før hver commit (`.githooks/`) og i GitHub Actions |
+| Tester | `test/*.test.js` | node:test mot en SQLite-database i minnet, og i GitHub Actions også mot PostgreSQL. Kjøres før hver commit (`.githooks/`) og i GitHub Actions |
 
 Datamodellen har elleve tabeller. Hver bruker i importlisten får én rad i `brukere`, og hver handling
 skrives i `logg`. Resten er kontoer, innlogging, oppsett, skjermer, bilder og kunngjøringer:
@@ -188,10 +188,10 @@ Bildene bruker testdata. Avdelingsnavnene og EPJ-ID-ene er fiktive.
 
 Appen har egen innlogging og kan kjøres på to måter, med samme kode og samme database-skjema:
 
-- **Docker / Node.js** med en SQLite-fil (ingen byggesteg).
+- **Docker / Node.js** med en SQLite-fil (ingen byggesteg), eller med **PostgreSQL** (f.eks. i Azure) ved å sette `DATABASE_URL`.
 - **Cloudflare Workers** med **D1**-database og en Durable Object for live-oppdateringer.
 
-**Innhold:** [Om verktøyet](#om-verktøyet) · [Kom i gang](#kom-i-gang) · [Docker](#docker) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) · [Roller](#roller) ·
+**Innhold:** [Om verktøyet](#om-verktøyet) · [Kom i gang](#kom-i-gang) · [Docker](#docker) · [PostgreSQL og Azure](#postgresql-og-azure) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) · [Roller](#roller) ·
 [Infoskjermer](#infoskjermer-uten-innlogging) · [Konfigurasjon](#konfigurasjon) ·
 [Sikkerhet](#sikkerhet) · [Driftssjekkliste](#driftssjekkliste) ·
 [Backup](#backup-og-gjenoppretting) · [Utvikling](#utvikling)
@@ -308,6 +308,47 @@ docker rm -f epj-migrering
 docker volume rm epj-data
 # kjør så docker run-kommandoen fra steg 3 på nytt, og opprett koordinator (steg 5)
 ```
+
+## PostgreSQL og Azure
+
+Docker-varianten kan bruke **PostgreSQL** i stedet for en SQLite-fil. Det er nyttig der appen skal kjøre som en
+administrert tjeneste uten egen disk, f.eks. **Azure Container Apps** eller **Azure App Service** med
+**Azure Database for PostgreSQL**. (SQLite på Azure Files fungerer ikke godt: det er nettverkslagring, og SQLite
+får låsefeil der.)
+
+**Slik velger du:** sett `DATABASE_URL`. Er den satt, brukes PostgreSQL, ellers SQLite (`DB_FILE`) som før. Alt annet er likt.
+
+```bash
+docker run -d --name epj-migrering -p 3000:3000 \
+  -e DATABASE_URL='postgres://epj:PASSORD@server.postgres.database.azure.com:5432/epj?sslmode=verify-full' \
+  -e DATA_KEY_FILE=/run/secrets/data_key -v "$PWD/nokkel.txt:/run/secrets/data_key:ro" \
+  -e COOKIE_SECURE=1 -e TRUST_PROXY=1 -e LOGIN_IP_MAX=1000 \
+  epj-migrering
+```
+
+- **Tabellene lages automatisk** ved første oppstart (`migrations/postgres/`), og nye migreringer kjøres ved oppdatering.
+  Brukeren i `DATABASE_URL` må få lage tabeller i databasen (eier av databasen, eller `CREATE` på skjemaet `public`).
+- **PostgreSQL 13 eller nyere**, med ICU (standard i Azure og i det offisielle Docker-imaget). Brukernavn og EPJ-ID er
+  uavhengige av store/små bokstaver, som i SQLite.
+- **TLS:** Azure krever kryptert forbindelse. Bruk `?sslmode=verify-full` (sertifikatet sjekkes mot vanlige rotsertifikater).
+- **Passordet i adressen:** spesialtegn må URL-kodes (`@` blir `%40`, `#` blir `%23` osv.). Adressen kan også ligge i en fil
+  (`DATABASE_URL_FILE`), som `DATA_KEY_FILE`.
+- **Første koordinator:** åpne appen og opprett den på siden (se [Kom i gang](#kom-i-gang)), eller kjør
+  `node server/cli.js <brukernavn> "<Fullt navn>" <passord>` i containeren med samme `DATABASE_URL`.
+- **Kjør én instans.** Live-oppdateringene (SSE) går i prosessen, så alle må være koblet til samme instans. I Azure Container
+  Apps: sett min og maks replikaer til 1. Én instans tåler 200 samtidige medarbeidere (se [Mange brukere samtidig](#mange-brukere-samtidig)).
+- **Backup:** `BACKUP_DIR` brukes ikke med PostgreSQL. Azure tar backup automatisk og kan gjenopprette til et tidspunkt
+  (7–35 dager). «Last ned sikkerhetskopi» i appen gir en `.sql`-fil, se [Backup og gjenoppretting](#backup-og-gjenoppretting).
+- **Antall tilkoblinger:** `PG_POOL_MAX` (standard 10) er nok for vanlig bruk. Den minste Azure-serveren (Burstable B1ms) tillater rundt 50.
+
+**Oppsett i Azure (kort):**
+
+1. Opprett **Azure Database for PostgreSQL – Flexible Server** (f.eks. Burstable B1ms, PostgreSQL 16, region Norway East)
+   og en database `epj`. Velg privat tilgang (VNet) hvis mulig, ellers brannmurregel for Azure-tjenester.
+2. Bygg imaget og legg det i Azure Container Registry: `az acr build -r <register> -t epj-migrering:latest .`
+3. Opprett en **Container App** fra imaget med ingress på port 3000 (HTTPS), min/maks replikaer 1, og secrets for
+   `DATABASE_URL` og `DATA_KEY`. Sett også `COOKIE_SECURE=1`, `TRUST_PROXY=1` og `LOGIN_IP_MAX=1000`.
+4. Åpne adressen og opprett koordinator med en gang. Lagre `DATA_KEY` trygt, atskilt fra databasen.
 
 ## Cloudflare Workers og D1
 
@@ -570,7 +611,10 @@ Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`
 |---|---|---|
 | `PORT` | `3000` | Port serveren lytter på |
 | `HOST` | `0.0.0.0` | Adresse serveren binder til |
-| `DB_FILE` | `./data/epj-migrering.sqlite` (Docker: `/data/epj-migrering.sqlite`) | Sti til SQLite-fila (kun Docker/Node) |
+| `DB_FILE` | `./data/epj-migrering.sqlite` (Docker: `/data/epj-migrering.sqlite`) | Sti til SQLite-fila (kun Docker/Node). Brukes ikke når `DATABASE_URL` er satt |
+| `DATABASE_URL` | – (SQLite) | Bruk PostgreSQL i stedet for SQLite, f.eks. `postgres://bruker:passord@vert:5432/epj?sslmode=verify-full`. Se [PostgreSQL og Azure](#postgresql-og-azure) |
+| `DATABASE_URL_FILE` | – | Som `DATABASE_URL`, men leser adressen fra en fil |
+| `PG_POOL_MAX` | `10` | Maks samtidige tilkoblinger til PostgreSQL (1–500) |
 | `COOKIE_SECURE` | – | `1` når appen nås over HTTPS. Setter `Secure` på cookien og slår på HSTS |
 | `TRUST_PROXY` | – | Antall proxyer foran appen (f.eks. `1`). Se advarsel under |
 | `ALLOW_IPS` | – | Kommaseparert liste med IP-er/nettverk (f.eks. `192.168.0.0/16,10.0.0.5`). Alle andre får 404 på hele appen |
@@ -585,7 +629,7 @@ Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`
 | `ENTRA_OKT_TIMER` | `12` | Hvor mange timer en Microsoft-innlogging varer (1–336) |
 | `PUBLIC_URL` | adressen i forespørselen | Appens adresse, f.eks. `https://migrering.kommune.no`. Brukes i redirect-URI-en. Anbefalt i Docker |
 | `TZ` | systemets (Docker: `Europe/Oslo`) | Tidssone for tidspunkt i CSV-eksporten |
-| `BACKUP_DIR` | – (av) | Slår på automatisk sikkerhetskopi til denne mappa (Docker: `/backup`). Kun Docker/Node. Se [Automatisk backup (Docker)](#automatisk-backup-docker) |
+| `BACKUP_DIR` | – (av) | Slår på automatisk sikkerhetskopi til denne mappa (Docker: `/backup`). Kun Docker/Node med SQLite. Se [Automatisk backup (Docker)](#automatisk-backup-docker) |
 | `BACKUP_INTERVAL_MIN` | `60` | Minutter mellom hver kopi (5–10080) |
 | `BACKUP_KEEP` | `48` | Antall nyeste kopier som beholdes (1–10000) |
 | `BACKUP_KEEP_DAILY` | `30` | I tillegg beholdes den nyeste kopien fra hver av så mange dager bakover (0–3650) |
@@ -603,11 +647,12 @@ serveren selv, og den svarer bare «ok».
 
 - **Ingen får samme bruker:** «Hent neste» reserverer med én atomisk setning i databasen. Én aktiv reservasjon per person.
 - **Ingen overskriver hverandre:** hver lagring sjekker radens versjon (`updated_at`) og prøver på nytt ved samtidige
-  endringer («compare-and-set»). Det virker likt i SQLite og D1.
+  endringer («compare-and-set»). Det virker likt i SQLite, PostgreSQL og D1, og de samme testene kjøres mot SQLite og PostgreSQL.
 - **Innlogging:** hver innlogging koster en scrypt-beregning (ca. 50 ms CPU). Forsøk som pågår, teller mot grensen per IP
   til de er ferdige. Sitter alle bak samme IP og mange logger inn i samme sekund, kan noen få «For mange forsøk», men de
   kommer inn ved neste forsøk. Sett `LOGIN_IP_MAX=1000` hvis alle deler én IP.
-- **Docker kjører i én prosess.** Ikke start flere kopier mot samme SQLite-fil.
+- **Docker kjører i én prosess.** Ikke start flere kopier mot samme SQLite-fil. Med PostgreSQL: kjør også bare én instans
+  (live-oppdateringene går i prosessen).
 
 **Lasttest** (`npm run lasttest`, valg `--medarbeidere`, `--brukere` og `--ip-max`): starter `server/index.js` mot en
 ny SQLite-fil, logger inn alle samtidig fra samme IP, åpner live-forbindelser for alle og lar dem migrere uten pause til
@@ -712,7 +757,7 @@ For nginx: `proxy_buffering off;` og `proxy_read_timeout 1h;`.
 
 ## Backup og gjenoppretting
 
-- **I appen:** Admin → Eksport og sikkerhetskopi → «Last ned sikkerhetskopi». Gir en SQLite-fil uten innloggingsøkter, ubrukte innloggingslenker og skjermlenker.
+- **I appen:** Admin → Eksport og sikkerhetskopi → «Last ned sikkerhetskopi». Gir en SQLite-fil (med PostgreSQL og D1: en `.sql`-fil) uten innloggingsøkter, ubrukte innloggingslenker og skjermlenker.
 - **Automatisk (Docker/Node):** se under.
 - **Manuelt fra serveren** (mens appen kjører):
 
@@ -721,6 +766,9 @@ sqlite3 data/epj-migrering.sqlite ".backup backup-$(date +%F).sqlite"
 ```
 
 - **Cloudflare D1:** «Last ned sikkerhetskopi» gir en `.sql`-fil. Gjenopprett i en tom database der migreringene er kjørt: `npx wrangler d1 execute DB --remote --file=backup.sql`, med samme `DATA_KEY`. D1 har også Time Travel (`npx wrangler d1 time-travel info DB`).
+- **PostgreSQL (f.eks. Azure):** databasetjenesten tar backup (Azure: automatisk, gjenoppretting til et tidspunkt i 7–35 dager).
+  Fila fra «Last ned sikkerhetskopi» gjenopprettes i en tom database der appen har startet én gang (da finnes tabellene):
+  `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backup.sql`, og start appen med samme `DATA_KEY`. Hele fila kjøres i én transaksjon.
 - **Gjenoppretting (Docker):** stopp appen, legg sikkerhetskopien på stedet for `DB_FILE` (i Docker: i volumet som `/data/epj-migrering.sqlite`), og start igjen med samme `DATA_KEY` hvis kryptering er brukt. Skjermlenker må lages på nytt, og brukerne må logge inn på nytt.
 
 ### Automatisk backup (Docker)
@@ -768,6 +816,7 @@ docker start epj-migrering                # samme DATA_KEY som før
 ```bash
 npm run dev      # Docker/Node: restarter ved filendringer
 npm test         # alle tester (node:test) mot en database i minnet, ca. 3 sekunder
+TEST_DATABASE_URL=postgres://postgres@127.0.0.1/postgres npm test   # de samme testene mot PostgreSQL (eget skjema per test, slettes etterpå)
 npm run lasttest # 200 medarbeidere migrerer 2000 brukere samtidig, ca. 1 minutt (se under)
 npm run e2e      # nettlesertester av brukerflyten (Playwright/Chromium), ca. 1 minutt (se under)
 npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
@@ -788,14 +837,20 @@ Playwright (`npm i --no-save playwright && npx playwright install chromium`); ut
   avdelinger og kontoer med et unikt merke). Koordinatoren heter `e2e-koordinator`. **Kjør aldri mot produksjon.**
 - Skjermbilder av testene som feiler, lagres i `e2e/resultater/`.
 
-**Automatiske tester:** `npm install` aktiverer en pre-commit-hook (`.githooks/pre-commit`) som kjører `npm test` før hver commit og stopper commiten hvis noe feiler. Hopp over i nødsfall med `git commit --no-verify`. GitHub Actions (`.github/workflows/test.yml`) kjører `npm ci`, `npm test` og `npm audit` på hver push til `main` og hver PR, og nettlesertestene i en egen jobb.
+**Automatiske tester:** `npm install` aktiverer en pre-commit-hook (`.githooks/pre-commit`) som kjører `npm test` før hver commit og stopper commiten hvis noe feiler. Hopp over i nødsfall med `git commit --no-verify`. GitHub Actions (`.github/workflows/test.yml`) kjører `npm ci`, `npm test` og `npm audit` på hver push til `main` og hver PR, de samme testene mot PostgreSQL 16, og nettlesertestene i en egen jobb.
+
+**Nye databasemigreringer** legges i begge mappene med samme nummer: `migrations/0013_….sql` (SQLite og D1) og
+`migrations/postgres/0013_….sql` (PostgreSQL). En test stopper deg hvis den ene mangler, og en annen sjekker at tabellene og
+kolonnene er like. Appen skriver SQL i SQLite-dialekt; `server/pg.js` gjør om `?` til `$1, $2 …` og `IS ?` til
+`IS NOT DISTINCT FROM`. Bruk `INSERT … ON CONFLICT DO NOTHING` (ikke `INSERT OR IGNORE`) og `RETURNING id` (ikke `lastId`), som virker i alle tre.
 
 ```
 server/
   app.js     Hono-app (Web-standard Request/Response): innlogging, API, skjermer. Felles for begge driftsformer
-  index.js   oppstart for Docker/Node (@hono/node-server, SQLite, statiske filer)
+  index.js   oppstart for Docker/Node (@hono/node-server, SQLite eller PostgreSQL, statiske filer)
+  open.js    velger database: PostgreSQL når DATABASE_URL er satt, ellers SQLite (DB_FILE)
   worker.js  oppstart for Cloudflare (D1, Durable Object `Hub`, assets)
-  db.js      SQLite-adapter (node:sqlite)   d1.js  D1-adapter. Samme asynkrone grensesnitt
+  db.js      SQLite-adapter (node:sqlite)   pg.js  PostgreSQL-adapter (pg)   d1.js  D1-adapter. Samme asynkrone grensesnitt
   hub.js     live-forbindelser (SSE) og anonymisering for skjermer
   ip.js      ALLOW_IPS og klient-IP     static.js / vendor.js  statiske filer for Node
   errors.js, defaults.js
@@ -807,6 +862,7 @@ server/
 public/
   index.html, styles.css, app.js   klienten (ingen byggesteg)
 migrations/  database-skjema (brukes av både D1 og SQLite)
+migrations/postgres/  database-skjema for PostgreSQL (samme nummer som i migrations/)
 scripts/build-assets.js   samler statiske filer for Cloudflare
 scripts/install-hooks.js  aktiverer .githooks/ ved npm install
 scripts/lasttest.js       lasttest med mange samtidige medarbeidere
@@ -816,7 +872,8 @@ wrangler.jsonc            Cloudflare-oppsett
 .githooks/pre-commit      kjører npm test før hver commit
 .github/workflows/        GitHub Actions: npm ci, npm test, npm audit og nettlesertester
 test/
-  helpers.js              starter appen mot en database i minnet
+  helpers.js              starter appen mot en database i minnet (eller PostgreSQL med TEST_DATABASE_URL)
+  postgres.test.js        PostgreSQL: oversetting av SQL, like migreringer og kolonner, store/små bokstaver
   api.test.js             hovedflyten: oppsett, kontoer, import, reservasjon, sjekkliste, logg, eksport, skjermer, sikkerhetshoder
   security.test.js        tilgang, CSRF, XSS, SQL-injeksjon, sesjoner, lekkasjer
   entra.test.js           Microsoft-innlogging mot en falsk Entra ID: innstillinger, roller, kobling av kontoer, falske tokens

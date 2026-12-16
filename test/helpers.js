@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/app.js';
 import { HubCore } from '../server/hub.js';
 import { staticFiles } from '../server/static.js';
+import { openDb } from '../server/db.js';
+import { openPg } from '../server/pg.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 const loopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
@@ -27,3 +29,28 @@ export async function startApp(db, opts = {}) {
     close() { app.close(); server.closeAllConnections?.(); server.close(); },
   };
 }
+
+/**
+ * Ny, tom testdatabase. Standard er SQLite i minnet. Med TEST_DATABASE_URL (f.eks. postgres://postgres@127.0.0.1/postgres)
+ * kjøres de samme testene mot PostgreSQL: hver database får sitt eget skjema, som slettes når den lukkes.
+ */
+let pgSeq = 0;
+export async function testDb() {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) return openDb(':memory:');
+  const schema = `t_${Date.now().toString(36)}_${process.pid}_${++pgSeq}`;
+  const db = await openPg(url, { schema, poolMax: 20 });
+  if (pgSeq === 1) await ryddGamleSkjema(db); // ikke alle testfiler lukker databasen; skjema fra tidligere kjøringer slettes her
+  const close = db.close;
+  db.close = async () => { await db.pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {}); await close(); };
+  return db;
+}
+/** Sletter testskjema som er over en time gamle (navnet starter med tidspunktet i base36). */
+async function ryddGamleSkjema(db) {
+  const grense = Date.now() - 3600_000;
+  for (const { nspname } of await db.all("SELECT nspname FROM pg_namespace WHERE nspname LIKE 't\\_%'")) {
+    const t = parseInt(nspname.split('_')[1], 36);
+    if (Number.isFinite(t) && t < grense) await db.pool.query(`DROP SCHEMA IF EXISTS ${nspname} CASCADE`).catch(() => {});
+  }
+}
+export const isPg = () => !!process.env.TEST_DATABASE_URL;

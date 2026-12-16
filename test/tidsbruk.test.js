@@ -1,9 +1,8 @@
 // Tidsbruk, frigjøring av reservasjoner, «ikke avvik», rapport og masseimport av kontoer med startpassord.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
 import { startPassword, usernameFrom } from '../server/auth.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, db;
 const ck = {};
@@ -23,7 +22,7 @@ const login = async (username, password) => (await raw('POST', '/api/login', nul
 const ALL = { k1: true, k2: true, k3: true, k4: true, k5: true, k6: true };
 
 before(async () => {
-  db = openDb(':memory:');
+  db = await testDb();
   t = await startApp(db);
   ck.admin = (await raw('POST', '/api/setup', null, { username: 'adm', name: 'Ada Koordinator', password: 'passord123' })).cookie;
   for (const [u, role] of [['kari', 'medarbeider'], ['ola', 'medarbeider'], ['les', 'leser']]) {

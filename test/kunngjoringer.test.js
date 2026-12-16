@@ -1,8 +1,7 @@
 // Kunngjøringer: koordinator legger inn, endrer og sletter. Alle innloggede ser de aktive på migreringssiden, live via SSE.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, db;
 const ck = {};
@@ -21,7 +20,7 @@ const login = async (username, password) => (await raw('POST', '/api/login', nul
 const aktive = async (who = 'kari') => (await raw('GET', '/api/state', ck[who])).data.kunngjoringer;
 
 before(async () => {
-  db = openDb(':memory:');
+  db = await testDb();
   t = await startApp(db);
   ck.admin = (await raw('POST', '/api/setup', null, { username: 'adm', name: 'Ada Koordinator', password: 'passord123' })).cookie;
   await raw('POST', '/api/users', ck.admin, { username: 'kari', name: 'Kari Test', role: 'medarbeider', password: 'passord123' });

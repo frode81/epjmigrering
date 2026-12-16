@@ -615,6 +615,7 @@ function render(){
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
   $('#bnav').classList.toggle('hidden', !loggedIn || !!S.me.mustChange);
   morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
+  morph($('#banner'), loggedIn && S.me.ekteRolle && !S.screen ? rolleStripe() : '');
   const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
   document.title = (t ? t+' · ' : '') + 'EPJ-migrering';
   const app = $('#app');
@@ -780,6 +781,34 @@ async function submitAuth(kind, form){
   }catch(e){ S.authBusy=false; S.authErr = e.message || 'Noe gikk galt.'; render(); const pw=form.querySelector('[type=password]'); if(pw){ pw.value=''; pw.focus(); } }
 }
 
+/* ---------- Bytt rolle (koordinator) ----------
+ * Koordinator kan se og bruke appen som medarbeider eller kun lesing i denne økten. Serveren håndhever den valgte rollen;
+ * kontoen er fortsatt koordinator, og man kommer alltid tilbake fra stripen øverst eller under Konto. */
+const ROLLE_VALG = [['admin','Koordinator'],['medarbeider','Medarbeider'],['leser','Kun lesing']];
+function rolleCard(){
+  const me = S.me; if (me.role!=='admin' && !me.ekteRolle) return '';
+  return `<div class="card pad" data-key="rolle-card">
+    <h2>Bytt rolle</h2>
+    <div class="segctl" role="radiogroup" aria-label="Rolle">${ROLLE_VALG.map(([v,l])=>`<button role="radio" aria-checked="${me.role===v}" class="${me.role===v?'on':''}" data-act="byttRolle" data-r="${v}" ${S.rolleBusy?'disabled':''}>${l}</button>`).join('')}</div>
+    <p class="note-sm" style="margin:10px 0 0">Se og bruk appen slik medarbeidere og lesere gjør, med deres hjelpetekst og tilganger. Gjelder bare denne enheten til du bytter tilbake eller logger ut. Kontoen din er fortsatt koordinator.</p>
+  </div>`;
+}
+function rolleStripe(){
+  return `<div class="rolle-stripe" data-key="rolle-stripe" role="status"><span>Du ser appen som <b>${esc(ROLE_LABEL[S.me.role]||S.me.role)}</b></span><button class="btn sm" data-act="byttRolle" data-r="admin" ${S.rolleBusy?'disabled':''}>Tilbake til koordinator</button></div>`;
+}
+async function byttRolle(rolle){
+  if (S.rolleBusy || rolle===S.me.role) return;
+  S.rolleBusy = true; render();
+  try{
+    const r = await api('POST','/api/me/rolle',{rolle});
+    S.me = r.user;
+    setRole(); S.hjelp = null; S.sheet = null;
+    toast(rolle==='admin' ? 'Tilbake som koordinator' : `Du ser nå appen som ${ROLE_LABEL[rolle].toLowerCase()}`);
+    if (location.hash==='#admin' && rolle!=='admin') location.hash = 'konto'; else route();
+  }catch(e){ handleWriteErr(e); }
+  finally{ S.rolleBusy = false; render(); }
+}
+
 /* ---------- KONTO ---------- */
 function kontoView(){
   const me = S.me;
@@ -797,6 +826,7 @@ function kontoView(){
       <button class="btn ghost prof-help" data-act="hjelp">${ICN.help} Hjelp for ${esc((ROLE_LABEL[me.role]||me.role).toLowerCase())}</button>
       <button class="btn prof-out" data-act="logout">${IC.logout} Logg ut</button>
     </div>
+    ${rolleCard()}
     <div class="card pad">
       <h2>Utseende</h2>
       <div class="segctl" role="radiogroup" aria-label="Utseende">${THEMES.map(([v,l])=>`<button role="radio" aria-checked="${themePref()===v}" class="${themePref()===v?'on':''}" data-act="theme" data-t="${v}">${l}</button>`).join('')}</div>
@@ -2601,6 +2631,7 @@ const ACT = {
   ckEdit: t=>{ const i=+t.dataset.i, it=readCkInputs()[i]; if (!it) return; S.ckEdit = {i, info:it.info||'', bilder:[...(it.bilder||[])]}; render(); setTimeout(()=>$('#ckEditInfo')?.focus(),50); },
   ckEditClose: ()=>{ S.ckEdit = null; render(); },
   hjelp: t=>openHjelp(t.dataset.rolle),
+  byttRolle: t=>byttRolle(t.dataset.r),
   hjelpClose: ()=>{ S.hjelp = null; render(); },
   hjEdit: t=>{ const h = S.hjelpAdmin?.find(x=>x.rolle===t.dataset.rolle); if (!h) return; S.hjEdit = {rolle:h.rolle, tekst:h.tekst, bilder:[...h.bilder]}; render(); setTimeout(()=>$('#hjTekst')?.focus(),50); },
   hjEditClose: ()=>{ S.hjEdit = null; render(); },
@@ -2685,7 +2716,7 @@ const FORM = {
 };
 function haptic(ms=8){ /* ms kan være tall eller mønster */ try{ if (navigator.vibrate) navigator.vibrate(ms); }catch{} }
 document.addEventListener('click', e=>{
-  const t = e.target.closest('[data-act]'); if (!t || !($('#app').contains(t) || $('#overlay').contains(t) || $('#topUser').contains(t))) return;
+  const t = e.target.closest('[data-act]'); if (!t || !($('#app').contains(t) || $('#overlay').contains(t) || $('#topUser').contains(t) || $('#banner').contains(t))) return;
   if (t.disabled) return;
   const f = ACT[t.dataset.act]; if (!f) return;
   if (t.dataset.act!=='noop' || e.target===t) e.preventDefault();

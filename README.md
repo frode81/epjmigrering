@@ -120,7 +120,7 @@ erDiagram
     brukere { int id string epj_id int avd_id string status string sjekk string sjekk_av string notat int claim_by int claim_at int claim_until int tid_ms int done_by int done_at int kvittert_by int kvittert_at string kvittert_notat int rad int updated_at }
     users { int id string username string name string role bool active bool must_change int last_login }
     logg { int id int at int user_id int bruker_id string handling string detaljer string epj_id }
-    sessions { string token int user_id int expires_at }
+    sessions { string token int user_id int expires_at string rolle }
     login_tokens { string token int user_id int created_by int expires_at }
     bilder { string id string type string data int size int created_by }
     kunngjoringer { int id string tekst string niva bool aktiv int til int created_by int updated_at }
@@ -138,12 +138,12 @@ erDiagram
 | `bilder` | Bilder i instruksjoner og hjelp (PNG, JPEG eller WebP, base64, maks 600 kB). Slettes når verken punkter eller hjelpetekster bruker dem |
 | `kunngjoringer` | Kunngjøringer som vises som banner på migreringssiden. `niva` er `info` eller `viktig`, `aktiv` slår den av/på, `til` er valgfritt utløp. Maks 50, 500 tegn |
 | `screens` | Infoskjermer med egen lenke og valgfri IP-liste |
-| `sessions`, `login_tokens` | Innloggingsøkter og engangslenker, lagret som SHA-256-hash |
+| `sessions`, `login_tokens` | Innloggingsøkter og engangslenker, lagret som SHA-256-hash. `sessions.rolle` er rollen en koordinator har byttet til i økten (NULL = vanlig) |
 | `rate_limits` | Tellere for innloggingsforsøk per brukernavn og per IP |
 
 Migreringene i `migrations/` bygger skjemaet steg for steg: `0001` grunnskjema, `0002` indekser, `0003` status
 `delvis`, `0004` `sjekk_av`, `0005` tidsbruk (`claim_at`, `tid_ms`), `0006` `must_change`, `0007` indeks på
-`logg.user_id`, `0008` tabellen `bilder`, `0009` tabellen `kunngjoringer` `0010` kvittering av avvik (`kvittert_by`, `kvittert_at`, `kvittert_notat`) og `0011` `users.entra_oid` (kobling til Microsoft Entra ID). Hver fil kjøres bare én gang og føres i `schema_migrations`.
+`logg.user_id`, `0008` tabellen `bilder`, `0009` tabellen `kunngjoringer` `0010` kvittering av avvik (`kvittert_by`, `kvittert_at`, `kvittert_notat`) `0011` `users.entra_oid` (kobling til Microsoft Entra ID) og `0012` `sessions.rolle` (bytt rolle). Hver fil kjøres bare én gang og føres i `schema_migrations`.
 
 Notater og loggdetaljer lagres kryptert. Sesjonstokener og engangslenker lagres bare som
 SHA-256-hash. Infoskjermer får bare anonymiserte data, uten EPJ-ID og notater.
@@ -445,6 +445,12 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
 | **Kun lesing** (`leser`) | Se migrering og oversikt |
 
 Det må alltid finnes minst én aktiv koordinator. Serveren avviser endringer som ville fjernet den siste.
+
+**Bytt rolle (koordinator):** under **Konto → Bytt rolle** kan koordinator se og bruke appen som *Medarbeider* eller
+*Kun lesing*, med den rollens hjelpetekst og tilganger. Serveren håndhever den valgte rollen (Admin og admin-API er stengt).
+Gjelder bare økten på den enheten, også etter omlasting, til man bytter tilbake eller logger ut. En stripe øverst viser
+«Du ser appen som …» med knappen **Tilbake til koordinator**. Kontoens rolle endres ikke, og byttene logges.
+Bare en konto som faktisk er koordinator kan bytte tilbake.
 
 ### Glemt passord og første koordinator
 
@@ -822,6 +828,7 @@ test/
   instruksjoner.test.js   instruksjoner og bilder per sjekkpunkt
   kunngjoringer.test.js   kunngjøringer: tilgang, validering, utløp, live-oppdatering
   hjelp.test.js           hjelp per rolle: standardtekst, endring, forhåndsvisning, tilgang, bilder, tilbakestilling
+  bytt-rolle.test.js      koordinator bytter rolle i én økt: tilgang håndheves, bare denne enheten, tilbake
   avvik.test.js           kvittering av avvik: tilgang, kryptering, angre, nullstilling ved ny status, infoskjerm
   migreringsliste.test.js manuell migreringsliste (JSON og CSV)
   utlopt.test.js          utløpt reservasjon

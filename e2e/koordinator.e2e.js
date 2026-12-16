@@ -285,3 +285,20 @@ test('medarbeider ser ikke Admin, og API-et avviser admin-kall', { skip }, (t) =
   await assert.rejects(ola('POST', '/api/import', { rows: [] }), /403/);
   assert.deepEqual(page.feil, []);
 }));
+
+test('bytt rolle: koordinator ser appen som medarbeider og kommer tilbake fra stripen', { skip }, (t) => medSider(t, async (side) => {
+  const page = await side(srv.base, { mobil: false });
+  await loggInn(page, ADMIN, '#konto');
+  await page.click('[data-act=byttRolle][data-r=medarbeider]');
+  await page.locator('.rolle-stripe', { hasText: 'Medarbeider' }).waitFor();
+  assert.equal(await page.locator('#topTabs a[href="#admin"]').count(), 0, 'Admin er skjult');
+  await page.click('#topUser [data-act=hjelp]');
+  await page.locator('#hjelpDlg', { hasText: 'Hjelp · Medarbeider' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.reload(); // valget gjelder økten, også etter omlasting
+  await page.locator('.rolle-stripe').waitFor();
+  await page.click('.rolle-stripe [data-act=byttRolle]');
+  await page.locator('.rolle-stripe').waitFor({ state: 'hidden' });
+  await page.locator('#topTabs a[href="#admin"]').waitFor();
+  assert.deepEqual(page.feil, []);
+}));

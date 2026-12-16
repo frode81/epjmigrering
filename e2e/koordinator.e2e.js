@@ -303,13 +303,14 @@ test('bytt rolle: koordinator ser appen som medarbeider og kommer tilbake fra st
   assert.deepEqual(page.feil, []);
 }));
 
-test('hjelp på Migrer-siden: koordinator ser medarbeiderhjelpen, og kan bytte til sin egen', { skip }, (t) => medSider(t, async (side) => {
+test('hjelp: knappen ved søk viser hjelp for migrering, knappen øverst koordinatorens egen', { skip }, (t) => medSider(t, async (side) => {
   const page = await side(srv.base, { mobil: false });
   await loggInn(page, ADMIN, '#migrer');
   await page.click('.appbar [data-act=hjelp]');
   await page.locator('#hjelpDlg', { hasText: 'Hjelp · Migrering' }).waitFor();
   await page.locator('#hjelpDlg h4', { hasText: 'Slik migrerer du' }).waitFor();
-  await page.click('#hjelpDlg .linkbtn');
+  await page.keyboard.press('Escape');
+  await page.click('#topUser [data-act=hjelp]');
   await page.locator('#hjelpDlg', { hasText: 'Hjelp · Koordinator' }).waitFor();
   assert.deepEqual(page.feil, []);
 }));

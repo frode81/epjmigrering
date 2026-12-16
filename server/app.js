@@ -4,7 +4,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { timingSafeEqual } from 'node:crypto';
-import { DEFAULT_CHECKS } from './defaults.js';
+import { DEFAULT_CHECKS, DEFAULT_HJELP } from './defaults.js';
 import { HttpError, bad, conflict } from './errors.js';
 import { parseAllow, ipAllowed, parseTrustProxy, clientIp } from './ip.js';
 import { openVault, parseKey } from './vault.js';
@@ -29,6 +29,7 @@ function imageType(b) {
   if (b.length > 12 && String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP') return 'image/webp';
   return null;
 }
+const MAX_HJELP_TEKST = 4000;
 const MAX_KUNNGJ = 50, MAX_KUNNGJ_TEKST = 500, NIVAER = ['info', 'viktig'];
 const MAX_BODY = 1024 * 1024;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self';img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -807,7 +808,7 @@ export async function createApp(db, opts = {}) {
     // Bare bilder som finnes beholdes. Bilder ingen punkter bruker, slettes (med en times frist for opplastinger i et ulagret utkast).
     const finnes = new Set((await db.all('SELECT id FROM bilder')).map((b) => b.id));
     for (const it of list) if (it.bilder) { it.bilder = it.bilder.filter((b) => finnes.has(b)); if (!it.bilder.length) delete it.bilder; }
-    const brukt = new Set(list.flatMap((it) => it.bilder || []));
+    const brukt = new Set([...list.flatMap((it) => it.bilder || []), ...(await hjelpBilder())]);
     const ubrukte = [...finnes].filter((b) => !brukt.has(b));
     const upsert = 'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
     await db.batch([[upsert, ['tittel', JSON.stringify(tittel.trim())]], [upsert, ['sjekkliste', JSON.stringify(list)]],
@@ -840,6 +841,47 @@ export async function createApp(db, opts = {}) {
       'Content-Type': b.type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline',
       'Cache-Control': 'private, max-age=86400', 'Cross-Origin-Resource-Policy': 'same-origin',
     });
+  });
+
+  /* ---------------- hjelp (knappen «?», tilpasset rollen) ---------------- */
+  // Én tekst (og opptil fire bilder) per rolle, lagret i settings som «hjelp:<rolle>». Mangler den, gjelder standardteksten
+  // (DEFAULT_HJELP). Teksten er ren tekst med enkel formatering («## » overskrift, «- » punkt); klienten escaper den.
+  const hjelpFor = async (rolle) => {
+    const h = await getSetting(`hjelp:${rolle}`, null);
+    return h && typeof h.tekst === 'string'
+      ? { rolle, tekst: h.tekst, bilder: Array.isArray(h.bilder) ? h.bilder : [], standard: false, endret: h.endret ?? null, endretAv: h.av ?? null }
+      : { rolle, tekst: DEFAULT_HJELP[rolle] || '', bilder: [], standard: true, endret: null, endretAv: null };
+  };
+  /** Bilder som brukes i hjelpetekstene (skal ikke ryddes bort når oppsettet lagres). */
+  async function hjelpBilder() { return (await Promise.all(ROLES.map(hjelpFor))).flatMap((h) => h.bilder); }
+  const rolleParam = (c) => { const r = c.req.param('rolle'); if (!ROLES.includes(r)) throw new HttpError(404, 'Ukjent rolle.', 'not_found'); return r; };
+  // Min egen hjelp. Koordinator kan se en annen rolles hjelp med ?rolle= (forhåndsvisning).
+  app.get('/api/hjelp', auth, async (c) => {
+    const me = c.get('user'), q = c.req.query('rolle');
+    if (q && q !== me.role) { if (me.role !== 'admin') throw new HttpError(403, 'Kun for koordinator.', 'forbidden'); if (!ROLES.includes(q)) throw bad('Ukjent rolle.'); }
+    return c.json({ hjelp: await hjelpFor(q || me.role) });
+  });
+  app.get('/api/hjelp/alle', auth, admin, async (c) => c.json({ hjelp: await Promise.all(ROLES.map(hjelpFor)) }));
+  app.put('/api/hjelp/:rolle', auth, admin, async (c) => {
+    const rolle = rolleParam(c), b = bodyOf(c);
+    const tekst = typeof b.tekst === 'string' ? b.tekst.replace(/\r\n?/g, '\n').trim() : null;
+    if (tekst === null) throw bad('Mangler tekst.');
+    if (tekst.length > MAX_HJELP_TEKST) throw bad(`Teksten kan være maks ${MAX_HJELP_TEKST} tegn.`);
+    if (b.bilder != null && !Array.isArray(b.bilder)) throw bad('Ugyldige bilder.');
+    const finnes = new Set((await db.all('SELECT id FROM bilder')).map((x) => x.id));
+    const bilder = [...new Set((b.bilder || []).filter((x) => typeof x === 'string' && BILDE_ID.test(x) && finnes.has(x)))].slice(0, MAX_BILDER_PER_PUNKT);
+    if (!tekst && !bilder.length) throw bad('Skriv inn en tekst, eller tilbakestill til standard.');
+    await db.run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [`hjelp:${rolle}`, JSON.stringify({ tekst, bilder, endret: Date.now(), av: c.get('user').name })]);
+    await logEvent(c.get('user').id, null, 'hjelpetekst endret', { rolle, bilder: bilder.length });
+    return c.json({ hjelp: await hjelpFor(rolle) });
+  });
+  // Tilbakestill til standardteksten. Bildene som ble brukt, ryddes bort neste gang oppsettet lagres.
+  app.delete('/api/hjelp/:rolle', auth, admin, async (c) => {
+    const rolle = rolleParam(c);
+    await db.run('DELETE FROM settings WHERE key = ?', [`hjelp:${rolle}`]);
+    await logEvent(c.get('user').id, null, 'hjelpetekst tilbakestilt', { rolle });
+    return c.json({ hjelp: await hjelpFor(rolle) });
   });
 
   /* ---------------- kunngjøringer (banner på migreringssiden) ---------------- */

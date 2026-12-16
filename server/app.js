@@ -868,7 +868,8 @@ export async function createApp(db, opts = {}) {
   // Min egen hjelp. Koordinator kan se en annen rolles hjelp med ?rolle= (forhåndsvisning).
   app.get('/api/hjelp', auth, async (c) => {
     const me = c.get('user'), q = c.req.query('rolle');
-    if (q && q !== me.role) { if (me.role !== 'admin') throw new HttpError(403, 'Kun for koordinator.', 'forbidden'); if (!ROLES.includes(q)) throw bad('Ukjent rolle.'); }
+    // Medarbeiderhjelpen (hjelp for migrering) kan alle innloggede se; andre roller bare koordinator.
+    if (q && q !== me.role && q !== 'medarbeider') { if (me.role !== 'admin') throw new HttpError(403, 'Kun for koordinator.', 'forbidden'); if (!ROLES.includes(q)) throw bad('Ukjent rolle.'); }
     return c.json({ hjelp: await hjelpFor(q || me.role) });
   });
   app.get('/api/hjelp/alle', auth, admin, async (c) => c.json({ hjelp: await Promise.all(ROLES.map(hjelpFor)) }));

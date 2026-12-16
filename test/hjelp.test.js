@@ -61,6 +61,8 @@ test('hjelp: koordinator endrer teksten for én rolle; bare den rollen ser den',
 test('hjelp: koordinator kan forhåndsvise andre roller, andre kan ikke', async () => {
   assert.equal((await raw('GET', '/api/hjelp?rolle=leser', ck.admin)).data.hjelp.rolle, 'leser');
   assert.equal((await raw('GET', '/api/hjelp?rolle=admin', ck.kari)).status, 403);
+  assert.equal((await raw('GET', '/api/hjelp?rolle=admin', ck.les)).status, 403);
+  assert.equal((await raw('GET', '/api/hjelp?rolle=medarbeider', ck.les)).data.hjelp.rolle, 'medarbeider', 'alle kan se hjelp for migrering');
   assert.equal((await raw('GET', '/api/hjelp?rolle=medarbeider', ck.kari)).status, 200, 'egen rolle er lov');
   assert.equal((await raw('GET', '/api/hjelp?rolle=sjef', ck.admin)).status, 400);
 });

@@ -1411,8 +1411,21 @@ const ICN = {
   shield:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>',
   link:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg>',
 };
+// Lange IPv6-adresser (f.eks. 2a02:a18:8811:105:ac71:c0e1:4668:d9ed) gjør tabellene for brede. Vis en kortform, full adresse i verktøytipset.
+function ipKort(ip){
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (v4) return v4[1];
+  if (ip.length <= 20) return ip;
+  if (ip.includes(':')){ const g = ip.split(':'); return `${g[0]}:${g[1]}:…:${g[g.length-1]}`; }
+  return ip.slice(0,18)+'…';
+}
+function ipSpan(ip, ukjent){
+  if (!ip) return `<span class="conn-ip">${esc(ukjent)}</span>`;
+  const k = ipKort(ip);
+  return k===ip ? `<span class="conn-ip">${esc(ip)}</span>` : `<span class="conn-ip" data-tip="${esc(ip)}" aria-label="${esc(ip)}">${esc(k)}</span>`;
+}
 function connList(list){
-  return `<div class="conns">${list.map(c=>`<div class="conn"><span class="conn-ip">${esc(c.ip||'ukjent IP')}</span><span class="conn-dev">${esc(c.device)}</span><span class="conn-t">siden ${timeStr(c.since)}</span></div>`).join('')}</div>`;
+  return `<div class="conns">${list.map(c=>`<div class="conn">${ipSpan(c.ip,'ukjent IP')}<span class="conn-dev">${esc(c.device)}</span><span class="conn-t">siden ${timeStr(c.since)}</span></div>`).join('')}</div>`;
 }
 function screenCard(){
   const list = S.adminScreens;
@@ -1422,7 +1435,7 @@ function screenCard(){
     return `<tr>
       <td><b style="font-weight:600">${esc(x.name)}</b>${x.allow&&x.allow.length?`<div class="rsub" title="${esc(x.allow.join(', '))}">${x.allow.length===1?esc(x.allow[0]):x.allow.length+' tillatte nettverk'}</div>`:''}</td>
       <td>${x.online?'<span class="pill-on"><span class="dot on"></span>Online</span>':'<span class="pill-off"><span class="dot"></span>Offline</span>'}</td>
-      <td>${c?`<span class="conn-ip">${esc(c.ip||'ukjent')}</span>${x.conns.length>1?` <span class="rsub">+${x.conns.length-1}</span>`:''}`:'<span class="rsub">–</span>'}</td>
+      <td>${c?`${ipSpan(c.ip,'ukjent')}${x.conns.length>1?` <span class="rsub">+${x.conns.length-1}</span>`:''}`:'<span class="rsub">–</span>'}</td>
       <td>${c?esc(c.device):'<span class="rsub">–</span>'}</td>
       <td class="rsub">${x.online?'Nå':(x.last_seen?timeStr(x.last_seen):'Aldri tilkoblet')}</td>
       <td class="r"><div class="ibtns" style="justify-content:flex-end">
@@ -1715,7 +1728,7 @@ function usersCard(){
       <td class="c-name"><b style="font-weight:600">${esc(u.name)}</b>${me?' <span class="muted">(deg)</span>':''}<div class="rsub">${esc(u.username)}</div></td>
       <td class="c-role"><select class="input" data-chg="uRole" data-uid="${u.id}" ${u.active?'':'disabled'} aria-label="Rolle for ${esc(u.name)}">${roleOpts(u.role)}</select></td>
       <td class="c-status">${status}</td>
-      <td data-l="IP-adresse">${c?`<span class="conn-ip">${esc(c.ip||'ukjent')}</span>${u.conns.length>1?` <span class="rsub">+${u.conns.length-1}</span>`:''}`:'<span class="rsub">–</span>'}</td>
+      <td data-l="IP-adresse">${c?`${ipSpan(c.ip,'ukjent')}${u.conns.length>1?` <span class="rsub">+${u.conns.length-1}</span>`:''}`:'<span class="rsub">–</span>'}</td>
       <td data-l="Enhet">${c?esc(c.device):'<span class="rsub">–</span>'}</td>
       <td class="r num" data-l="Behandlet">${fmt(u.behandlet)}</td>
       <td class="rsub" data-l="Sist innlogget">${u.online?'Nå':(u.last_login?timeStr(u.last_login):'Aldri innlogget')}</td>

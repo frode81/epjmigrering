@@ -761,7 +761,7 @@ a.om-chip:hover{background:var(--accent-soft)}
 .ckedit-b .infobox{margin:0 0 12px}
 /* ---------- hjelp («?») ---------- */
 .theme-btn svg{width:18px;height:18px}
-@media (min-width:900px){.hjelp-mob{display:none}}
+
 .prof-help{width:100%;margin-top:12px}
 .hjelp-txt h4{margin:16px 0 6px;font-size:15px}
 .hjelp-txt h4:first-child{margin-top:0}

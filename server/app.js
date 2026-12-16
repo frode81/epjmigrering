@@ -145,7 +145,7 @@ export async function createApp(db, opts = {}) {
   const config = async () => { const [tittel, sjekkliste] = await Promise.all([getSetting('tittel', ''), getSetting('sjekkliste', DEFAULT_CHECKS)]); return { tittel, sjekkliste }; };
   const avdMap = async () => Object.fromEntries((await db.all('SELECT id, navn FROM avdelinger')).map((a) => [a.id, { navn: a.navn }]));
   const userNames = async () => (await db.all('SELECT id, name, active FROM users')).map((u) => ({ id: u.id, name: u.name, active: !!u.active }));
-  const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, mustChange: !!u.must_change, entra: !!u.entra_oid });
+  const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, mustChange: !!u.must_change, entra: !!u.entra_oid, ...(u.ekte_rolle ? { ekteRolle: u.ekte_rolle } : {}) });
   const logEvent = (uid, bid, handling, detaljer) => db.run(
     'INSERT INTO logg(at, user_id, bruker_id, handling, detaljer, epj_id) VALUES (?, ?, ?, ?, ?, (SELECT epj_id FROM brukere WHERE id = ?))',
     [Date.now(), uid ?? null, bid ?? null, handling, detaljer == null ? null : vault.enc(JSON.stringify(detaljer)), bid ?? null]);
@@ -205,10 +205,11 @@ export async function createApp(db, opts = {}) {
     c.set('user', null);
     if (tok) {
       const h = tokenHash(tok);
-      const s = await db.get('SELECT s.expires_at, s.created_at, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?', [h]);
+      const s = await db.get('SELECT s.expires_at, s.created_at, s.rolle AS vis_rolle, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?', [h]);
       const now = Date.now();
       if (s && s.expires_at > now && s.active) {
-        c.set('user', s); c.set('sess', h);
+        // Koordinator som har byttet rolle i denne økten: serveren behandler økten som den valgte rollen (ekteRolle beholdes).
+        c.set('user', s.role === 'admin' && ROLES.includes(s.vis_rolle) && s.vis_rolle !== 'admin' ? { ...s, role: s.vis_rolle, ekte_rolle: 'admin' } : s); c.set('sess', h);
         // glidende utløp: forny når det er under halve levetiden igjen. Microsoft-innlogginger fornyes ikke: de varer
         // ENTRA_OKT_TIMER, så en som er fjernet eller sperret i Entra ID ikke beholder tilgangen i ukevis.
         if (!s.entra_oid && s.expires_at - now < SESSION_MS / 2) { await db.run('UPDATE sessions SET expires_at = ? WHERE token = ?', [now + SESSION_MS, h]); setCookie(c, tok); }
@@ -428,6 +429,15 @@ export async function createApp(db, opts = {}) {
     return c.json({ serverNow: Date.now(), me: publicUser(c.get('user')), config: cfg, avdelinger: avd, users, brukere, kunngjoringer: await aktiveKunngj() });
   });
 
+  // Bytt rolle (bare koordinator, bare denne økten): se og bruk appen som medarbeider eller kun lesing. «admin» bytter tilbake.
+  app.post('/api/me/rolle', auth, async (c) => {
+    const me = c.get('user'), rolle = bodyOf(c).rolle;
+    if ((me.ekte_rolle || me.role) !== 'admin') throw new HttpError(403, 'Kun for koordinator.', 'forbidden');
+    if (!ROLES.includes(rolle)) throw bad('Ukjent rolle.');
+    await db.run('UPDATE sessions SET rolle = ? WHERE token = ?', [rolle === 'admin' ? null : rolle, c.get('sess')]);
+    if (rolle !== (me.role)) await logEvent(me.id, null, rolle === 'admin' ? 'tilbake til koordinator' : 'byttet rolle', { til: rolle });
+    return c.json({ user: publicUser(rolle === 'admin' ? { ...me, role: 'admin', ekte_rolle: undefined } : { ...me, role: rolle, ekte_rolle: 'admin' }) });
+  });
   app.get('/api/events', auth, async (c) => hub.connect({ uid: c.get('user').id, ip: ipOf(c), device: deviceOf(c.req.header('user-agent')), sess: c.get('sess'), until: c.get('user').expires_at }));
 
   /* ---------------- infoskjermer (egen lenke per skjerm, uten innlogging) ---------------- */

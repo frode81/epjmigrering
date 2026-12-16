@@ -3,6 +3,7 @@
 //   env.HUB     Durable Object som holder live-forbindelsene (Worker-isolater deler ikke minne)
 //   env.ASSETS  statiske filer (public/ + vendor/, bygd av scripts/build-assets.js)
 //   env.DATA_KEY (secret), env.ALLOW_IPS, env.COOKIE_SECURE, env.TZ
+//   env.INNLOGGING, env.ENTRA_TENANT_ID, env.ENTRA_CLIENT_ID, env.ENTRA_CLIENT_SECRET (secret), env.ENTRA_OKT_TIMER, env.PUBLIC_URL
 import { DurableObject } from 'cloudflare:workers';
 import { createApp } from './app.js';
 import { d1Db } from './d1.js';
@@ -67,6 +68,7 @@ const getApp = (env) => {
       secureCookie: env.COOKIE_SECURE !== '0',
       allowIps: env.ALLOW_IPS,
       loginIpMax: env.LOGIN_IP_MAX,
+      login: env, // INNLOGGING, ENTRA_* og PUBLIC_URL (se entra.js)
       tz: env.TZ || 'Europe/Oslo',
     });
   }

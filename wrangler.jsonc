@@ -32,6 +32,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
 
   // DATA_KEY er en hemmelighet: `npx wrangler secret put DATA_KEY` (lokalt: .dev.vars).
+  // Microsoft-innlogging: legg til INNLOGGING ("begge" eller "entra"), ENTRA_TENANT_ID og ENTRA_CLIENT_ID her, og
+  // hemmeligheten med `npx wrangler secret put ENTRA_CLIENT_SECRET`. Se README («Innlogging med Microsoft»).
   "vars": {
     "TZ": "Europe/Oslo",
     "COOKIE_SECURE": "1", // «0» bare for lokal utvikling over http

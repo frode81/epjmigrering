@@ -143,7 +143,7 @@ erDiagram
 
 Migreringene i `migrations/` bygger skjemaet steg for steg: `0001` grunnskjema, `0002` indekser, `0003` status
 `delvis`, `0004` `sjekk_av`, `0005` tidsbruk (`claim_at`, `tid_ms`), `0006` `must_change`, `0007` indeks på
-`logg.user_id`, `0008` tabellen `bilder`, `0009` tabellen `kunngjoringer` og `0010` kvittering av avvik (`kvittert_by`, `kvittert_at`, `kvittert_notat`). Hver fil kjøres bare én gang og føres i `schema_migrations`.
+`logg.user_id`, `0008` tabellen `bilder`, `0009` tabellen `kunngjoringer` `0010` kvittering av avvik (`kvittert_by`, `kvittert_at`, `kvittert_notat`) og `0011` `users.entra_oid` (kobling til Microsoft Entra ID). Hver fil kjøres bare én gang og føres i `schema_migrations`.
 
 Notater og loggdetaljer lagres kryptert. Sesjonstokener og engangslenker lagres bare som
 SHA-256-hash. Infoskjermer får bare anonymiserte data, uten EPJ-ID og notater.
@@ -451,6 +451,81 @@ npm run create-admin -- brukernavn "Fullt navn" nyttPassord123
 Kommandoen oppretter kontoen, eller gjør en eksisterende konto til aktiv koordinator med nytt
 passord og logger den ut overalt.
 
+## Innlogging med Microsoft (Entra ID)
+
+Appen kan bruke kommunens Microsoft Entra ID til innlogging (OpenID Connect med PKCE). Da får dere kommunens
+tofaktor og regler for betinget tilgang, og ingen trenger eget passord til appen. Det virker likt i Docker og på Cloudflare.
+
+**Velg innloggingsmåte** med `INNLOGGING`:
+
+| Verdi | Innlogging |
+|---|---|
+| `passord` (standard uten Entra-oppsett) | Brukernavn og passord, og QR-/engangslenker, som før |
+| `begge` (standard når `ENTRA_*` er satt) | «Logg inn med Microsoft» og passord. Anbefalt: behold en koordinator med passord som reserve |
+| `entra` | Bare Microsoft. Passord, førstegangsoppsett og innloggingslenker er slått av |
+
+**Roller** kommer fra *app-roller* i Entra ID (claimet `roles`), og oppdateres ved hver innlogging:
+
+| App-rolle (verdi) i Entra | Rolle i appen |
+|---|---|
+| `Koordinator` | Koordinator |
+| `Medarbeider` | Medarbeider |
+| `Leser` | Kun lesing |
+
+Har en person flere roller, gjelder den med mest tilgang. Uten rolle slipper personen ikke inn.
+
+**Kontoer:** Første gang noen logger inn med Microsoft, kobles de til en eksisterende konto når brukernavnet er lik
+e-posten/UPN-en deres (`kari.nordmann@kommune.no`) eller delen før @ (`kari.nordmann`). Da følger historikken med, og det
+gamle passordet slutter å virke. Ellers opprettes en ny konto med UPN-en som brukernavn. For Microsoft-kontoer styres navn,
+rolle og passord i Entra ID. Koordinatoren kan fortsatt deaktivere dem i appen, og da slipper de ikke inn selv om
+Microsoft godtar dem. En Microsoft-innlogging varer `ENTRA_OKT_TIMER` timer (standard 12) uten forlengelse, så en som
+mister tilgangen i Entra ID, er ute innen den tiden.
+
+### Oppsett i Entra ID (kommunens IT)
+
+1. **Microsoft Entra-administrasjonssenteret → App registrations → New registration**
+   - Navn: `EPJ-migrering`
+   - Supported account types: *Accounts in this organizational directory only* (single tenant)
+   - Redirect URI: plattform **Web**, adresse `https://<appens adresse>/api/auth/entra/callback`.
+     Legg inn én adresse per miljø (f.eks. Docker-serveren og Cloudflare-adressen).
+2. Noter **Application (client) ID** og **Directory (tenant) ID** fra *Overview*.
+3. **Certificates & secrets → New client secret.** Kopier *Value* med en gang. Den utløper (maks 24 måneder),
+   så sett en påminnelse om å fornye den.
+4. **App roles → Create app role**, tre ganger, med *Allowed member types: Users/Groups* og verdiene
+   `Koordinator`, `Medarbeider` og `Leser` (visningsnavnet kan være hva som helst).
+5. **Enterprise applications → EPJ-migrering → Properties:** sett *Assignment required* til **Yes**.
+   Da slipper bare de som er tildelt appen inn hos Microsoft.
+6. **Enterprise applications → EPJ-migrering → Users and groups → Add user/group:** tildel grupper (eller personer)
+   en av rollene, f.eks. gruppa «EPJ-migrering medarbeidere» → Medarbeider. Tildeling til grupper krever Entra ID P1
+   (inkludert i M365 E3/E5).
+
+Appen trenger ingen API-tillatelser utover standard `openid`, `profile` og `email`. Serveren må nå
+`login.microsoftonline.com` (utgående HTTPS) for å hente nøkler og fullføre innloggingen.
+
+### Slå det på
+
+**Docker:** legg til i `docker run` (se [Docker](#docker)):
+
+```bash
+  -e INNLOGGING=begge \
+  -e ENTRA_TENANT_ID=<Directory (tenant) ID> \
+  -e ENTRA_CLIENT_ID=<Application (client) ID> \
+  -e ENTRA_CLIENT_SECRET_FILE=/run/secrets/entra \
+  -v /srv/epj/entra-secret.txt:/run/secrets/entra:ro \
+  -e PUBLIC_URL=https://migrering.kommune.no \
+```
+
+`PUBLIC_URL` må være nøyaktig adressen brukerne går til, og den samme som redirect-URI-en i Entra (uten `/api/...`).
+`COOKIE_SECURE=1` må være satt (HTTPS).
+
+**Cloudflare:** sett `INNLOGGING`, `ENTRA_TENANT_ID` og `ENTRA_CLIENT_ID` under `vars` i `wrangler.jsonc` (eller i
+dashbordet), og hemmeligheten med `npx wrangler secret put ENTRA_CLIENT_SECRET`. `PUBLIC_URL` trengs ikke der.
+
+Er oppsettet ufullstendig eller ugyldig (f.eks. domenenavn i stedet for tenant-ID), starter ikke appen, og feilen står i loggen.
+
+**Hvis Microsoft-innloggingen ikke virker:** sett `INNLOGGING=begge` og logg inn med reservekoordinatoren. Med Docker
+kan en koordinator med passord alltid lages med `npm run create-admin` (se over).
+
 ## Infoskjermer uten innlogging
 
 Under **Admin → Infoskjerm** oppretter koordinatoren én skjerm per fysiske skjerm (f.eks.
@@ -488,6 +563,13 @@ Miljøvariabler (Docker/Node; på Cloudflare settes `COOKIE_SECURE`, `ALLOW_IPS`
 | `DATA_KEY` | – | Nøkkel (32 byte, base64 eller 64 hex-tegn) som krypterer notater og historikk i databasen. Lag en med `openssl rand -base64 32`. Se [Kryptering av notater](#kryptering-av-notater) |
 | `DATA_KEY_FILE` | – | Som `DATA_KEY`, men leser nøkkelen fra en fil (f.eks. Docker secret) |
 | `LOGIN_IP_MAX` | `100` | Maks innloggingsforsøk som feiler fra én IP per 15 min, uansett brukernavn (10–100000). Øk den, f.eks. til `1000`, når alle medarbeiderne når appen gjennom samme IP (NAT eller proxy). Se [Mange brukere samtidig](#mange-brukere-samtidig) |
+| `INNLOGGING` | `passord` (`begge` når Entra er satt opp) | `passord`, `entra` eller `begge`. Se [Innlogging med Microsoft](#innlogging-med-microsoft-entra-id) |
+| `ENTRA_TENANT_ID` | – | Directory (tenant) ID til kommunens Entra ID (GUID) |
+| `ENTRA_CLIENT_ID` | – | Application (client) ID til app-registreringen (GUID) |
+| `ENTRA_CLIENT_SECRET` | – | Klienthemmeligheten. På Cloudflare som secret |
+| `ENTRA_CLIENT_SECRET_FILE` | – | Som over, men fra en fil (kun Docker/Node) |
+| `ENTRA_OKT_TIMER` | `12` | Hvor mange timer en Microsoft-innlogging varer (1–336) |
+| `PUBLIC_URL` | adressen i forespørselen | Appens adresse, f.eks. `https://migrering.kommune.no`. Brukes i redirect-URI-en. Anbefalt i Docker |
 | `TZ` | systemets (Docker: `Europe/Oslo`) | Tidssone for tidspunkt i CSV-eksporten |
 | `BACKUP_DIR` | – (av) | Slår på automatisk sikkerhetskopi til denne mappa (Docker: `/backup`). Kun Docker/Node. Se [Automatisk backup (Docker)](#automatisk-backup-docker) |
 | `BACKUP_INTERVAL_MIN` | `60` | Minutter mellom hver kopi (5–10080) |
@@ -540,6 +622,7 @@ enheter som er godkjent for dette.
 - Sesjoner er tilfeldige 256-bit tokens i en `HttpOnly`, `SameSite=Lax` cookie (med `COOKIE_SECURE=1` også `Secure`, og cookien heter da `__Host-epjmig_sid`, som nettleseren bare godtar fra nøyaktig dette nettstedet; ved bytte til HTTPS må alle logge inn på nytt). Bare **SHA-256 av tokenet** lagres i databasen. De varer 14 dager med glidende utløp, og et nytt token utstedes ved hver innlogging.
 - Deaktivering eller nytt passord logger kontoen ut på alle enheter umiddelbart og avslutter åpne live-forbindelser. Når du bytter eget passord, logges de andre enhetene ut.
 - **Engangslenke/QR for innlogging:** 256-bit token, virker én gang, utløper etter 24 timer, erstattes av en ny lenke og slettes ved deaktivering eller nytt passord. Tokenet ligger i URL-fragmentet (`#inn=…`) som aldri sendes til serveren, fjernes fra adressefeltet med en gang, og bare SHA-256 av det lagres. QR-koden lages i nettleseren.
+- **Microsoft Entra ID** (valgfritt): OpenID Connect med PKCE, `state` og `nonce` i en kortlivd `HttpOnly`-cookie (10 min). ID-tokenet hentes direkte fra Microsoft med klienthemmeligheten og kontrolleres (signatur mot Microsofts nøkler, utsteder, mottaker, utløp, nonce og tenant). Kontoer kobles på `oid`, ikke på navn eller e-post etter første kobling. Microsoft-innlogginger forlenges ikke (`ENTRA_OKT_TIMER`). Feilede forsøk telles i den samme begrensningen som passord.
 - Begrensning av forsøk (lagret i databasen) for innlogging, innloggingslenker, bytte av passord og skjermlenker: maks 10 feil per IP og brukernavn, og maks 100 feil per IP uansett brukernavn (`LOGIN_IP_MAX`; IPv6 telles per /64), per 15 minutter. Vellykkede forsøk og forsøk som avvises av grensen, teller ikke. Brukernavnet normaliseres (mellomrom og store/små bokstaver) før det telles. Tabellen har en øvre grense på 20 000 rader. Når den er full, lages det ingen nye rader per brukernavn, men grensen per IP gjelder fortsatt, så ingen kan stenge andre ute ved å fylle tabellen.
 
 ### Kryptering av notater
@@ -584,7 +667,7 @@ Direkte avhengigheter: `hono` (og `@hono/node-server` for Docker/Node), `qrcode-
 for å få sikkerhetsoppdateringer i Node og basisimaget.
 
 ### Kjente begrensninger
-- Ingen tofaktorinnlogging. Beskytt appen med nettverkstilgang (`ALLOW_IPS`, VPN eller brannmur) hvis den skal nås utenfor interne nett.
+- Ingen tofaktorinnlogging med passord. Bruk Microsoft-innlogging (`INNLOGGING=entra` eller `begge`) for å få kommunens tofaktor, og beskytt ellers appen med nettverkstilgang (`ALLOW_IPS`, VPN eller brannmur) hvis den skal nås utenfor interne nett.
 - Innloggingsbegrensningen (10 feil per IP/brukernavn og 100 per IP per 15 min) ligger i databasen, så den gjelder også etter omstart og på tvers av Cloudflare-instanser. Deler mange en offentlig IP (NAT), deler de også grensen per IP. Øk da `LOGIN_IP_MAX`.
 - Notater lagres i klartekst hvis `DATA_KEY` ikke er satt (se Kryptering av notater). EPJ-ID-er og status lagres alltid i klartekst. Bruk diskkryptering på serveren/volumet.
 - En sikkerhetskopi inneholder passord-hasher og notater (krypterte hvis `DATA_KEY` er satt). Behandle den som sensitiv.
@@ -695,6 +778,7 @@ server/
   ip.js      ALLOW_IPS og klient-IP     static.js / vendor.js  statiske filer for Node
   errors.js, defaults.js
   auth.js    passord-hashing, tokens, innloggingsbegrensning (i databasen)
+  entra.js   innlogging med Microsoft Entra ID (OIDC, innstillinger, roller)
   vault.js   kryptering av notater i databasen (DATA_KEY)
   cli.js     opprett/tilbakestill koordinator
   autobackup.js  automatisk sikkerhetskopi med rydding (BACKUP_DIR, kun Docker/Node)
@@ -713,6 +797,7 @@ test/
   helpers.js              starter appen mot en database i minnet
   api.test.js             hovedflyten: oppsett, kontoer, import, reservasjon, sjekkliste, logg, eksport, skjermer, sikkerhetshoder
   security.test.js        tilgang, CSRF, XSS, SQL-injeksjon, sesjoner, lekkasjer
+  entra.test.js           Microsoft-innlogging mot en falsk Entra ID: innstillinger, roller, kobling av kontoer, falske tokens
   hardening.test.js       reservasjonsregler, to-person-regelen, innloggingsbegrensning per brukernavn og IP
   concurrency.test.js     samtidige reservasjoner, lagringer og importer, mellomrom i brukernavn
   migrations.test.js      databasemigreringene

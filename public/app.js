@@ -614,7 +614,7 @@ function render(){
   const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}"${v.n?` aria-label="${v.t}, ${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}"`:''}>${v.i}<span>${v.t}</span>${v.n?`<b class="navcnt num" title="${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}" aria-hidden="true">${v.n>99?'99+':v.n}</b>`:''}</a>`).join('');
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
   $('#bnav').classList.toggle('hidden', !loggedIn || !!S.me.mustChange);
-  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
+  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange||S.view==='migrer'?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
   morph($('#banner'), loggedIn && S.me.ekteRolle && !S.screen ? rolleStripe() : '');
   const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
   document.title = (t ? t+' · ' : '') + 'EPJ-migrering';
@@ -1059,7 +1059,7 @@ function migView(){
       ${d?`<button class="iconbtn" data-act="back" aria-label="Tilbake til hovedsiden">${IC2.back}</button>`:''}
       <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
-      ${hjelpBtn('iconbtn hjelp-mob')}
+      ${hjelpBtn('iconbtn')}
     </div>
     <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
     ${kunngjBanner(t)}${body}${d?ckPanel():''}
@@ -2202,7 +2202,7 @@ function hjelpCard(){
   return `<div>
     <div class="card pad" style="margin-bottom:16px">
       <h2>Hjelp</h2>
-      <p class="sub" style="margin-top:-4px">Hjelpen åpnes fra <b>?</b>-knappen øverst (på mobil: på Migrer-siden og under Konto). Hver rolle ser sin egen tekst.</p>
+      <p class="sub" style="margin-top:-4px">Hjelpen åpnes fra <b>?</b>-knappen øverst, ved siden av søk på Migrer-siden og under Konto. Hver rolle ser sin egen tekst.</p>
       <p class="note-sm" style="margin:0">Formatering: <code>## Overskrift</code> og <code>- punkt</code>. Kort stikkordsform fungerer best. Ikke skriv pasientopplysninger.</p>
     </div>
     ${list===undefined?'<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>':`<div class="hj-grid">${list.map(kort).join('')}</div>`}

@@ -234,6 +234,47 @@ test('instruksjon til sjekkpunkt vises i dialog', { skip }, (t) => medSider(t, a
   assert.deepEqual(page.feil, []);
 }));
 
+test('bilde i instruksjonen åpnes i bildeviser; Esc og Tilbake lukker bare bildet', { skip }, (t) => medSider(t, async (side) => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const ids = [(await data.admin('POST', '/api/bilder', { data: png })).id, (await data.admin('POST', '/api/bilder', { data: png })).id];
+  const { config } = await data.admin('GET', '/api/state');
+  await data.admin('PUT', '/api/config', { tittel: config.tittel, sjekkliste: config.sjekkliste.map((i) => (i.id === 'k3' ? { ...i, bilder: ids } : i)) });
+  t.after(() => data.admin('PUT', '/api/config', { tittel: config.tittel, sjekkliste: config.sjekkliste }));
+  const page = await startSide(side, data.kontoer[1]);
+  await page.click('[data-act=next]');
+  await page.click('button.ckinfo[data-k=k3]');
+  await page.click('#ckpanel .ckimgs a >> nth=0');
+  await page.locator('.lb.on').waitFor();
+  assert.equal(await page.locator('.lb-n').innerText(), '1 / 2');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('.lb-n').innerText(), '2 / 2');
+  await page.keyboard.press('Escape');
+  await page.locator('.lb.on').waitFor({ state: 'hidden' });
+  await page.locator('#ckpanel').waitFor(); // instruksjonen er fortsatt åpen
+  await page.click('#ckpanel .ckimgs a >> nth=1');
+  await page.locator('.lb.on').waitFor();
+  await page.goBack();
+  await page.locator('.lb.on').waitFor({ state: 'hidden' });
+  await page.locator('#ckpanel').waitFor();
+  assert.equal(page.url().endsWith('#migrer'), true, 'Tilbake forlater ikke siden');
+  assert.deepEqual(page.feil, []);
+}));
+
+test('hjelp: «?» viser hjelp for rollen (medarbeider på Migrer, leser under Konto)', { skip }, (t) => medSider(t, async (side) => {
+  const page = await startSide(side, data.kontoer[1]);
+  await page.click('.appbar [data-act=hjelp]');
+  await page.locator('#hjelpDlg', { hasText: 'Hjelp · Medarbeider' }).waitFor();
+  await page.locator('#hjelpDlg h4', { hasText: 'Slik migrerer du' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#hjelpDlg').waitFor({ state: 'hidden' });
+  const les = await side(srv.base);
+  await loggInn(les, data.kontoer[2]);
+  await les.goto(srv.base + '/#konto');
+  await les.click('.prof-help');
+  await les.locator('#hjelpDlg h4', { hasText: 'Kun lesing' }).waitFor();
+  assert.deepEqual([...page.feil, ...les.feil], []);
+}));
+
 test('utløpt reservasjon: banner, og «Fortsett» reserverer på nytt', { skip }, (t) => medSider(t, async (side) => {
   const page = await side(srv.base);
   await page.clock.install();

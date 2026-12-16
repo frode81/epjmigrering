@@ -104,7 +104,8 @@ export class LoginLimiter {
   async #bump(key, now) {
     const [r] = await this.db.all(
       `INSERT INTO rate_limits(key, n, until) VALUES (?, 1, ?)
-       ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until < ? THEN 1 ELSE n + 1 END, until = CASE WHEN until < ? THEN excluded.until ELSE until END
+       ON CONFLICT(key) DO UPDATE SET n = CASE WHEN rate_limits.until < ? THEN 1 ELSE rate_limits.n + 1 END,
+         until = CASE WHEN rate_limits.until < ? THEN excluded.until ELSE rate_limits.until END
        RETURNING n`,
       [key, now + this.windowMs, now, now]);
     return r.n;

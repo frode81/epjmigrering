@@ -1,9 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
 import { LoginLimiter, ipScope } from '../server/auth.js';
 import { parseIpMax } from '../server/app.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, base;
 const S = {}; // cookie per bruker
@@ -39,7 +38,7 @@ async function readUntil(reader, pred, ms = 3000) {
 }
 
 before(async () => {
-  t = await startApp(openDb(':memory:'));
+  t = await startApp(await testDb());
   base = t.base;
   S.admin = (await raw('POST', '/api/setup', null, { username: 'koord', name: 'Koord', password: 'passord123' })).cookie;
   for (const [username, role] of [['kari', 'medarbeider'], ['ola', 'medarbeider'], ['les', 'leser']]) {
@@ -144,7 +143,7 @@ test('passordbytte: live-forbindelsen fra den andre økten avsluttes med logout'
 });
 
 test('innloggingsbegrensningen: når tabellen er full, lages ingen nye rader per brukernavn, men innlogging stenges ikke', async (ctx) => {
-  const db = openDb(':memory:');
+  const db = await testDb();
   ctx.mock.method(Math, 'random', () => 0); // opprydding og flagg oppdateres ved hvert kall i denne testen
   const lim = new LoginLimiter(db, 10, 15 * 60e3, 3);
   assert.equal(await lim.take('10.0.0.1', 'a'), true); // rad for IP + rad for a
@@ -159,7 +158,7 @@ test('innloggingsbegrensningen: når tabellen er full, lages ingen nye rader per
 });
 
 test('innloggingsbegrensningen: full tabell med utløpte rader rydder opp, og nye nøkler telles igjen', async () => {
-  const db = openDb(':memory:');
+  const db = await testDb();
   const lim = new LoginLimiter(db, 10, 15 * 60e3, 3);
   // To utløpte rader fyller tabellen sammen med IP-raden, og flagget er satt fra en tidligere opprydding
   await db.run('INSERT INTO rate_limits(key, n, until) VALUES (?, 5, ?), (?, 5, ?)', ['gammel1', 1, 'gammel2', 1]);
@@ -171,7 +170,7 @@ test('innloggingsbegrensningen: full tabell med utløpte rader rydder opp, og ny
 });
 
 test('innloggingsbegrensningen: grense per IP uansett brukernavn, og vellykkede forsøk teller ikke', async () => {
-  const db = openDb(':memory:');
+  const db = await testDb();
   const lim = new LoginLimiter(db, 10, 15 * 60e3, 20000, 5);
   for (let i = 0; i < 5; i++) assert.equal(await lim.take('10.0.0.3', 'bruker' + i), true);
   assert.equal(await lim.take('10.0.0.3', 'enda-en'), false); // 6. feil fra samme IP stoppes
@@ -187,7 +186,7 @@ test('innloggingsbegrensningen: IPv6 telles per /64', async () => {
   assert.equal(ipScope('2001:db8::1'), '2001:db8:0:0::/64');
   assert.equal(ipScope('::1'), '0:0:0:0::/64');
   assert.equal(ipScope('10.0.0.1'), '10.0.0.1');
-  const db = openDb(':memory:');
+  const db = await testDb();
   const lim = new LoginLimiter(db, 10, 15 * 60e3, 20000, 3);
   for (let i = 1; i <= 3; i++) assert.equal(await lim.take(`2001:db8:1:2::${i}`, 'x' + i), true);
   assert.equal(await lim.take('2001:db8:1:2::99', 'y'), false); // ny adresse i samme /64 hjelper ikke
@@ -200,18 +199,18 @@ test('LOGIN_IP_MAX: grensen per IP kan justeres, og ugyldig verdi stopper oppsta
   assert.equal(parseIpMax(' 1000 '), 1000);
   for (const v of ['abc', '5', '1.5', '-1', '100001']) assert.throws(() => parseIpMax(v), /LOGIN_IP_MAX/);
   // Gjennom appen: med grense 12 stoppes det 13. feilforsøket fra samme IP, selv med nye brukernavn hver gang
-  const db = openDb(':memory:');
+  const db = await testDb();
   const t = await startApp(db, { loginIpMax: '12' });
   const login = (u) => fetch(t.base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: u, password: 'feil' }) }).then((r) => r.status);
   const st = [];
   for (let i = 0; i < 13; i++) st.push(await login('ukjent' + i));
   assert.deepEqual(st, [...Array(12).fill(401), 429]);
   t.close(); db.close();
-  await assert.rejects(startApp(openDb(':memory:'), { loginIpMax: 'mange' }), /LOGIN_IP_MAX/);
+  await assert.rejects(startApp(await testDb(), { loginIpMax: 'mange' }), /LOGIN_IP_MAX/);
 });
 
 test('innloggingsbegrensningen: avviste forsøk teller ikke, så en topp med samtidige innlogginger fra én IP går over', async () => {
-  const db = openDb(':memory:');
+  const db = await testDb();
   const lim = new LoginLimiter(db, 10, 15 * 60e3, 20000, 3);
   // Tre innlogginger pågår samtidig (passordet sjekkes), og ti til fra samme IP avvises imens
   for (let i = 0; i < 3; i++) assert.equal(await lim.take('10.0.0.9', 'u' + i), true);

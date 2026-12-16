@@ -1,8 +1,7 @@
 // Avvik i Admin: koordinatoren ser på avvik og kvitterer dem ut (med navn, tidspunkt og valgfri kommentar).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
-import { startApp } from './helpers.js';
+import { startApp, testDb } from './helpers.js';
 
 let t, db;
 const ck = {};
@@ -22,7 +21,7 @@ const login = async (username, password) => (await raw('POST', '/api/login', nul
 const rad = async (id) => (await raw('GET', '/api/state', ck.admin)).data.brukere.find((b) => b.id === id);
 
 before(async () => {
-  db = openDb(':memory:');
+  db = await testDb();
   t = await startApp(db, { dataKey: KEY });
   ck.admin = (await raw('POST', '/api/setup', null, { username: 'adm', name: 'Ada Koordinator', password: 'passord123' })).cookie;
   for (const [u, role] of [['kari', 'medarbeider'], ['les', 'leser']]) {

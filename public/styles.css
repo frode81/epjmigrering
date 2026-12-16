@@ -759,3 +759,24 @@ a.om-chip:hover{background:var(--accent-soft)}
 .avv-notat{white-space:pre-wrap;padding:10px 12px;border-radius:var(--r-sm);background:var(--warn-soft);color:var(--warn-ink);font-size:14px;line-height:1.5}
 .avv-log{list-style:none;margin:0;padding:0;font-size:13px;display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto}
 .ckedit-b .infobox{margin:0 0 12px}
+/* ---------- hjelp («?») ---------- */
+.theme-btn svg{width:18px;height:18px}
+@media (min-width:900px){.hjelp-mob{display:none}}
+.prof-help{width:100%;margin-top:12px}
+.hjelp-txt h4{margin:16px 0 6px;font-size:15px}
+.hjelp-txt h4:first-child{margin-top:0}
+.hjelp-txt ul{margin:0 0 8px;padding-left:20px}
+.hjelp-txt li{margin:3px 0;line-height:1.45}
+.hjelp-txt p{margin:0 0 8px;line-height:1.5}
+.hjelp-txt+.ckimgs{margin-top:14px}
+.hj-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));align-items:start}
+.hj-kort-h{display:flex;align-items:center;gap:10px;justify-content:space-between;margin-bottom:8px}
+.hj-kort-h h3{margin:0}
+.hj-prev{background:var(--surface-2);border-radius:var(--r-sm);padding:12px 14px;max-height:320px;overflow:auto;font-size:14px}
+.hj-knapper{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.hj-edit{max-width:980px}
+.hj-edit-cols{display:grid;gap:12px}
+.hj-edit-cols .field{display:flex;flex-direction:column;justify-content:flex-start}
+.hj-edit-cols textarea{min-height:420px}
+.hj-live{max-height:none;min-height:420px}
+@media (min-width:800px){.hj-edit-cols{grid-template-columns:1fr 1fr;align-items:start}.hj-live{height:420px;overflow:auto}}

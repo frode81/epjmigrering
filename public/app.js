@@ -74,7 +74,8 @@ const S = {
   stale:false, lastSnap:0, es:null,
   imp:null, lastDone:null,
   adminUsers:null, titleDraft:null, kontoMsg:null,
-  kunngj:[], kunngjAdmin:undefined, kEdit:null, kLukket: ls.get('kunngjLukket', {})
+  kunngj:[], kunngjAdmin:undefined, kEdit:null, kLukket: ls.get('kunngjLukket', {}),
+  hjelp:null, hjelpAdmin:undefined, hjEdit:null
 };
 const now = () => Date.now() + S.skew;
 
@@ -555,8 +556,8 @@ function route(){
   else S.view = noData() ? 'info' : defaultView();
   if (S.me?.mustChange){ render(); return; }
   if (S.view==='konto') loadMyLog();
-  if (S.view==='admin' && S.canEdit){ loadUsers(); loadScreens(); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); }
-  S.sheet = null;
+  if (S.view==='admin' && S.canEdit){ loadUsers(); loadScreens(); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); if (S.admTab==='hjelp') loadHjelpAdmin(); }
+  S.sheet = null; S.hjelp = null;
   render(); window.scrollTo(0,0);
 }
 addEventListener('hashchange', route);
@@ -613,7 +614,7 @@ function render(){
   const nav = list => list.map(v=>`<a href="#${v.k}" class="${S.view===v.k?'on':''}"${v.n?` aria-label="${v.t}, ${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}"`:''}>${v.i}<span>${v.t}</span>${v.n?`<b class="navcnt num" title="${v.n} ${v.n===1?'åpent avvik':'åpne avvik'}" aria-hidden="true">${v.n>99?'99+':v.n}</b>`:''}</a>`).join('');
   morph($('#topTabs'), nav(vs.filter(v=>v.k!=='konto'))); morph($('#bnav'), nav(vs));
   $('#bnav').classList.toggle('hidden', !loggedIn || !!S.me.mustChange);
-  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${themeBtn()}` : '');
+  morph($('#topUser'), loggedIn ? `<a class="topuser ${S.view==='konto'?'on':''}" href="#konto" title="Konto"><span class="avatar">${esc(initials(S.me.name))}</span>${esc(S.me.name)}</a>${S.me.mustChange?'':hjelpBtn('theme-btn')}${themeBtn()}` : '');
   const t = S.config?.tittel; $('#appTitle').textContent = t ? t : 'EPJ-migrering';
   document.title = (t ? t+' · ' : '') + 'EPJ-migrering';
   const app = $('#app');
@@ -629,7 +630,7 @@ function render(){
   else if (S.view==='konto') html = kontoView();
   else if (S.view==='info') html = infoView();
   else html = migView();
-  morph(app, html);
+  morph(app, html + (loggedIn && S.hjelp && !S.me.mustChange ? hjelpDialog() : ''));
   // ark og bekreftelse ligger i eget lag – flyttes aldri, så animasjoner spilles bare én gang
   morph($('#overlay'), (loggedIn && S.view==='migrer' && S.configLoaded) ? sheetView(rows(), now()) + celebrateView() : (loggedIn && S.view==='dashboard' && S.configLoaded ? dcView() : ''));
   document.body.classList.toggle('locked', !!S.sheet);
@@ -793,6 +794,7 @@ function kontoView(){
         <span class="badge ny">${esc(ROLE_LABEL[me.role]||me.role)}</span></div>
       <dl class="prof-stat"><div><dt>Behandlet av deg</dt><dd class="num">${fmt(mineTotal)}</dd></div></dl>
       <p class="note-sm" style="margin:0">${esc(ROLE_HELP[me.role]||'')}.</p>
+      <button class="btn ghost prof-help" data-act="hjelp">${ICN.help} Hjelp for ${esc((ROLE_LABEL[me.role]||me.role).toLowerCase())}</button>
       <button class="btn prof-out" data-act="logout">${IC.logout} Logg ut</button>
     </div>
     <div class="card pad">
@@ -1027,6 +1029,7 @@ function migView(){
       ${d?`<button class="iconbtn" data-act="back" aria-label="Tilbake til hovedsiden">${IC2.back}</button>`:''}
       <button class="avdpick" data-act="avdSheet"><span class="dot ${liveCls}"></span><span class="tx"><span class="k">Avdeling · velg eller søk</span><span class="v">${S.avdFilter==='*'?'Alle avdelinger':esc(avdName(S.avdFilter))}</span></span>${IC2.chev}</button>
       <button class="iconbtn" data-act="search" aria-label="Slå opp ID">${IC.search}</button>
+      ${hjelpBtn('iconbtn hjelp-mob')}
     </div>
     <div class="stripe"><span class="num">${fmt(c.ferdig+c.avvik)} / ${fmt(c.total)}</span>${segBar(c)}<span class="num">${Math.floor(pct(c.ferdig+c.avvik,c.total))}%</span></div>
     ${kunngjBanner(t)}${body}${d?ckPanel():''}
@@ -1423,6 +1426,7 @@ async function loadScreens(){
   catch(e){ handleWriteErr(e); }
 }
 const ICN = {
+  help:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.8"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>',
   info:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".6" fill="currentColor"/></svg>',
   key:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg>',
   block:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
@@ -2068,8 +2072,8 @@ function adminView(){
   }
   const items = checklist();
   const tittel = S.titleDraft ?? S.config?.tittel ?? '';
-  const tab = ['users','import','ferdige','avvik','rapport','oppsett','kunngjoringer','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
-  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['avvik','Avvik'],['rapport','Rapport'],['oppsett','Oppsett'],['kunngjoringer','Kunngjøringer'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
+  const tab = ['users','import','ferdige','avvik','rapport','oppsett','kunngjoringer','hjelp','infoskjerm','logg','eksport','om'].includes(S.admTab) ? S.admTab : 'import';
+  const TABS = [['users','Medarbeidere'],['import','Import'],['ferdige','Ferdige'],['avvik','Avvik'],['rapport','Rapport'],['oppsett','Oppsett'],['kunngjoringer','Kunngjøringer'],['hjelp','Hjelp'],['infoskjerm','Infoskjerm'],['logg','Logg'],['eksport','Eksport og sikkerhetskopi'],['om','Om appen']];
   const body = {
     users: `${usersCard()}`,
     import: `<div>
@@ -2098,6 +2102,7 @@ function adminView(){
     rapport: rapportCard(),
     om: omCard(),
     kunngjoringer: kunngjCard(),
+    hjelp: hjelpCard(),
     infoskjerm: screenCard(),
     logg: logCard(),
     eksport: `<div>
@@ -2120,6 +2125,95 @@ function adminView(){
     <div class="segctl adm-tabs" role="tablist">${TABS.map(([k,l])=>`<button role="tab" aria-selected="${k===tab}" class="${k===tab?'on':''}" data-act="admTab" data-t="${k}">${l}${k==='avvik'&&nAvv?` <b class="navcnt num" aria-label="${nAvv} åpne">${nAvv>99?'99+':nAvv}</b>`:''}</button>`).join('')}</div>
     <div data-key="adm-${tab}">${body}</div>
   </div>`;
+}
+/* ---- Hjelp: «?»-knappen viser hjelp tilpasset rollen. Koordinator endrer teksten under Admin → Hjelp ---- */
+function hjelpBtn(cls){ return `<button class="${cls}" data-act="hjelp" title="Hjelp" aria-label="Hjelp" aria-haspopup="dialog">${ICN.help}</button>`; }
+/** Enkel formatering av hjelpeteksten: «## » overskrift, «- » punkt i liste, ellers avsnitt. Alt escapes. */
+function hjelpHtml(tekst){
+  const out = []; let ul = null, p = null;
+  const flush = ()=>{ if (ul){ out.push(`<ul>${ul.join('')}</ul>`); ul = null; } if (p){ out.push(`<p>${p.join('<br>')}</p>`); p = null; } };
+  for (const raw of String(tekst||'').split('\n')){
+    const l = raw.trim();
+    if (!l){ flush(); continue; }
+    const h = l.match(/^#{1,3}\s+(.*)$/), li = l.match(/^[-*•]\s+(.*)$/);
+    if (h){ flush(); out.push(`<h4>${esc(h[1])}</h4>`); }
+    else if (li){ if (p) flush(); (ul ||= []).push(`<li>${esc(li[1])}</li>`); }
+    else { if (ul) flush(); (p ||= []).push(esc(l)); }
+  }
+  flush();
+  return `<div class="hjelp-txt">${out.join('')}</div>`;
+}
+function hjelpBilderHtml(bilder, alt){ return bilder?.length ? `<div class="ckimgs">${bilder.map((b,k)=>`<a href="/api/bilder/${esc(b)}" target="_blank" rel="noopener" aria-label="Åpne bilde ${k+1} i full størrelse"><img src="/api/bilder/${esc(b)}" alt="${esc(alt)} – bilde ${k+1}" loading="lazy"></a>`).join('')}</div>` : ''; }
+async function openHjelp(rolle){
+  const r = rolle && S.me?.role==='admin' ? rolle : S.me?.role;
+  S.hjelp = {rolle:r, data:null}; render();
+  try{ const d = await api('GET', '/api/hjelp' + (r!==S.me.role ? '?rolle='+encodeURIComponent(r) : '')); if (S.hjelp?.rolle===r){ S.hjelp.data = d.hjelp; render(); setTimeout(()=>$('#hjelpDlg .iconbtn')?.focus(),30); } }
+  catch(e){ S.hjelp = null; render(); handleWriteErr(e); }
+}
+function hjelpDialog(){
+  const h = S.hjelp, d = h.data, egen = h.rolle===S.me.role;
+  return `<div class="sheet-bg ckdlg-bg" data-key="hjelp-dlg" data-act="hjelpClose"><div class="sheet ckdlg" data-act="noop" id="hjelpDlg" role="dialog" aria-modal="true" aria-labelledby="hjelpH">
+    <div class="sheet-h"><div><div class="ckpanel-k">Hjelp · ${esc(ROLE_LABEL[h.rolle]||h.rolle)}${egen?'':' (forhåndsvisning)'}</div><h3 id="hjelpH">${egen?'Hjelp for deg':'Slik ser '+esc((ROLE_LABEL[h.rolle]||h.rolle).toLowerCase())+' hjelpen'}</h3></div><button class="iconbtn" data-act="hjelpClose" aria-label="Lukk hjelpen">${IC.close}</button></div>
+    <div class="sheet-b ckpanel-b">${d ? (hjelpHtml(d.tekst) + hjelpBilderHtml(d.bilder, 'Hjelp')) : '<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>'}</div>
+  </div></div>`;
+}
+async function loadHjelpAdmin(){
+  try{ const r = await api('GET','/api/hjelp/alle'); S.hjelpAdmin = r.hjelp; schedule(); }
+  catch(e){ if (S.hjelpAdmin===undefined) S.hjelpAdmin = []; handleWriteErr(e); }
+}
+function hjelpCard(){
+  const list = S.hjelpAdmin;
+  const kort = h=>`<div class="card pad hj-kort" data-key="hj-${h.rolle}">
+    <div class="hj-kort-h"><h3>${esc(ROLE_LABEL[h.rolle]||h.rolle)}</h3>${h.standard?'<span class="badge ny">Standardtekst</span>':`<span class="badge ferdig">Endret</span>`}</div>
+    ${h.standard?'':`<p class="note-sm" style="margin:0 0 8px">Sist endret ${esc(dtKort(h.endret))}${h.endretAv?' av '+esc(h.endretAv):''}</p>`}
+    <div class="hj-prev">${hjelpHtml(h.tekst)}${h.bilder.length?`<p class="note-sm">${h.bilder.length} ${h.bilder.length===1?'bilde':'bilder'}</p>`:''}</div>
+    <div class="hj-knapper"><button class="btn sm primary" data-act="hjEdit" data-rolle="${h.rolle}">${ICN.pencil} Rediger</button><button class="btn sm ghost" data-act="hjelp" data-rolle="${h.rolle}">Forhåndsvis</button>${h.standard?'':`<button class="btn sm ghost" data-act="hjReset" data-rolle="${h.rolle}">Tilbakestill</button>`}</div>
+  </div>`;
+  return `<div>
+    <div class="card pad" style="margin-bottom:16px">
+      <h2>Hjelp</h2>
+      <p class="sub" style="margin-top:-4px">Hjelpen åpnes fra <b>?</b>-knappen øverst (på mobil: på Migrer-siden og under Konto). Hver rolle ser sin egen tekst.</p>
+      <p class="note-sm" style="margin:0">Formatering: <code>## Overskrift</code> og <code>- punkt</code>. Kort stikkordsform fungerer best. Ikke skriv pasientopplysninger.</p>
+    </div>
+    ${list===undefined?'<div style="display:flex;gap:12px;align-items:center"><span class="spin"></span><span class="sub" style="margin:0">Henter …</span></div>':`<div class="hj-grid">${list.map(kort).join('')}</div>`}
+  ${S.hjEdit?hjEditDialog():''}</div>`;
+}
+function hjEditDialog(){
+  const ed = S.hjEdit, b = ed.bilder;
+  return `<div class="sheet-bg ckedit-bg" role="dialog" aria-modal="true" aria-labelledby="hjEditH">
+    <div class="sheet ckedit hj-edit">
+      <div class="sheet-h"><div><div class="ckpanel-k">Hjelp</div><h3 id="hjEditH">${esc(ROLE_LABEL[ed.rolle]||ed.rolle)}</h3></div><button class="iconbtn" data-act="hjEditClose" aria-label="Lukk">${IC.close}</button></div>
+      <div class="sheet-b ckedit-b">
+        <div class="hj-edit-cols">
+          <div class="field"><label for="hjTekst">Tekst <span class="muted" style="font-weight:400">(## overskrift, - punkt)</span></label><textarea class="input" id="hjTekst" data-in="hjTekst" rows="16" maxlength="4000">${esc(ed.tekst)}</textarea></div>
+          <div class="field"><label>Slik blir det</label><div class="hj-prev hj-live">${hjelpHtml(ed.tekst)}</div></div>
+        </div>
+        <div class="field"><label>Bilder <span class="muted" style="font-weight:400">(opptil fire)</span></label>
+          <div class="ci-imgs">${b.map(x=>`<span class="ci-img"><img src="/api/bilder/${esc(x)}" alt="Bilde i hjelpen" loading="lazy"><button class="iconbtn" data-act="hjImgDel" data-b="${esc(x)}" aria-label="Fjern bildet">${IC.close}</button></span>`).join('')}${b.length<4?`<label class="btn sm ghost ci-add">${ed.busy?'<span class="spin"></span> Laster opp …':IC.plus+' Legg til bilde'}<input type="file" class="hidden" accept="image/png,image/jpeg,image/webp" data-chg="hjImg" ${ed.busy?'disabled':''}></label>`:''}</div>
+          <p class="note-sm" style="margin:6px 0 0">PNG, JPEG eller WebP. Ikke bruk bilder med pasientopplysninger.</p></div>
+      </div>
+      <div class="ckedit-f"><button class="btn ghost" data-act="hjEditClose">Avbryt</button><button class="btn primary" data-act="hjEditSave" ${ed.busy?'disabled':''}>Lagre hjelp</button></div>
+    </div></div>`;
+}
+async function addHjImage(file){
+  const ed = S.hjEdit; if (!file || !ed) return;
+  if (ed.bilder.length >= 4){ toast('Maks fire bilder.'); return; }
+  ed.busy = true; render();
+  try{ const data = await shrinkImage(file); const {id} = await api('POST','/api/bilder',{data}); if (S.hjEdit===ed) ed.bilder = [...ed.bilder, id]; }
+  catch(e){ toast(e.message||'Kunne ikke laste opp bildet.'); }
+  finally{ ed.busy = false; render(); }
+}
+async function saveHjelp(){
+  const ed = S.hjEdit; if (!ed || ed.busy) return;
+  const tekst = ($('#hjTekst')?.value ?? ed.tekst).trim();
+  try{ await api('PUT', `/api/hjelp/${ed.rolle}`, {tekst, bilder:ed.bilder}); S.hjEdit = null; await loadHjelpAdmin(); toast('✓ Hjelpen er lagret'); }
+  catch(e){ handleWriteErr(e); }
+}
+async function resetHjelp(rolle){
+  const ok = await modal({title:`Tilbakestille hjelpen for ${(ROLE_LABEL[rolle]||rolle).toLowerCase()}?`, text:'Teksten du har skrevet erstattes med standardteksten.', ok:'Tilbakestill', danger:true});
+  if (!ok) return;
+  try{ await api('DELETE', `/api/hjelp/${rolle}`); await loadHjelpAdmin(); toast('Standardteksten er tilbake'); }
+  catch(e){ handleWriteErr(e); }
 }
 /** Admin → Om appen: hvordan appen er bygget, hvem som har laget den, og krav før bruk. Statisk innhold, i stikkordsform. */
 function omCard(){
@@ -2426,7 +2520,7 @@ const ACT = {
     try{ await api('DELETE',`/api/screens/${x.id}`); await loadScreens(); toast('Skjermen er slettet.'); }
     catch(e){ toast(e.message||'Kunne ikke slette.'); }
   },
-  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); if (S.admTab==='kunngjoringer') loadKunngj(); render(); },
+  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); if (S.admTab==='kunngjoringer') loadKunngj(); if (S.admTab==='hjelp') loadHjelpAdmin(); render(); },
   kLukk: t=>{ const k = S.kunngj.find(x=>x.id===+t.dataset.id); if (!k) return; S.kLukket = {...S.kLukket, [k.id]:k.v}; ls.set('kunngjLukket', S.kLukket); render(); },
   kNy: ()=>{ S.kEdit = {tekst:'', niva:'info', aktiv:true, til:null}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
   kRed: t=>{ const k = kunngjOf(t); if (!k) return; S.kEdit = {...k}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
@@ -2506,6 +2600,13 @@ const ACT = {
   ckImgDel: t=>{ if (S.ckEdit){ S.ckEdit.bilder = (S.ckEdit.bilder||[]).filter(b=>b!==t.dataset.b); render(); } },
   ckEdit: t=>{ const i=+t.dataset.i, it=readCkInputs()[i]; if (!it) return; S.ckEdit = {i, info:it.info||'', bilder:[...(it.bilder||[])]}; render(); setTimeout(()=>$('#ckEditInfo')?.focus(),50); },
   ckEditClose: ()=>{ S.ckEdit = null; render(); },
+  hjelp: t=>openHjelp(t.dataset.rolle),
+  hjelpClose: ()=>{ S.hjelp = null; render(); },
+  hjEdit: t=>{ const h = S.hjelpAdmin?.find(x=>x.rolle===t.dataset.rolle); if (!h) return; S.hjEdit = {rolle:h.rolle, tekst:h.tekst, bilder:[...h.bilder]}; render(); setTimeout(()=>$('#hjTekst')?.focus(),50); },
+  hjEditClose: ()=>{ S.hjEdit = null; render(); },
+  hjEditSave: ()=>saveHjelp(),
+  hjImgDel: t=>{ if (S.hjEdit){ S.hjEdit.bilder = S.hjEdit.bilder.filter(b=>b!==t.dataset.b); render(); } },
+  hjReset: t=>resetHjelp(t.dataset.rolle),
   ckEditSave: async ()=>{
     const ed = S.ckEdit; if (!ed) return;
     const info = ($('#ckEditInfo')?.value ?? ed.info).trim();
@@ -2551,6 +2652,7 @@ const INP = {
   avvKom: t=>{ if (S.avvOpen) S.avvOpen.kom = t.value; },
   kTekst: t=>{ if (S.kEdit) S.kEdit.tekst = t.value; },
   ckEditInfo: t=>{ if (S.ckEdit) S.ckEdit.info = t.value; },
+  hjTekst: t=>{ if (S.hjEdit){ S.hjEdit.tekst = t.value; schedule(); } },
   bulkText: t=>{ S.bulk = {...(S.bulk||{}), text:t.value}; },
   note: t=>noteInput(t.value),
   search: t=>{ S.search=t.value; render(); },
@@ -2564,6 +2666,7 @@ const CHG = {
   kTil: t=>{ if (S.kEdit) S.kEdit.til = t.value ? new Date(t.value).getTime() : null; },
   file: t=>handleFile(t.files[0]),
   ckImg: t=>{ addCkImage(t.files[0]); t.value=''; },
+  hjImg: t=>{ addHjImage(t.files[0]); t.value=''; },
   bulkFile: t=>{ handleBulkFile(t.files[0]); t.value=''; },
   impSheet: t=>{ S.imp.sheet=t.value; loadSheet(); render(); },
   impId: t=>{ S.imp.ci=+t.value; buildPreview(); render(); },
@@ -2592,7 +2695,7 @@ document.addEventListener('click', e=>{
 document.addEventListener('submit', e=>{ const f=e.target; if (f.dataset && FORM[f.dataset.form]){ e.preventDefault(); FORM[f.dataset.form](f); } });
 document.addEventListener('input', e=>{ const t=e.target; if (t.dataset && INP[t.dataset.in]) INP[t.dataset.in](t); });
 document.addEventListener('change', e=>{ const t=e.target; if (t.dataset && CHG[t.dataset.chg]) CHG[t.dataset.chg](t); });
-document.addEventListener('keydown', e=>{ if (e.key==='Escape' && S.avvOpen && !document.querySelector('.modal-bg')){ S.avvOpen=null; render(); return; } if (e.key==='Escape' && S.kEdit && !document.querySelector('.modal-bg')){ S.kEdit=null; render(); return; } if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && (S.hjEdit||S.hjelp) && !document.querySelector('.modal-bg')){ if (S.hjEdit) S.hjEdit=null; else S.hjelp=null; render(); return; } if (e.key==='Escape' && S.avvOpen && !document.querySelector('.modal-bg')){ S.avvOpen=null; render(); return; } if (e.key==='Escape' && S.kEdit && !document.querySelector('.modal-bg')){ S.kEdit=null; render(); return; } if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
 document.addEventListener('dragover', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
 document.addEventListener('dragleave', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d) d.classList.remove('over'); });
 document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); handleFile(e.dataTransfer.files[0]); } });

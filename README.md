@@ -134,8 +134,8 @@ erDiagram
 | `brukere` | Én rad per bruker som skal migreres. `status` er `ny`, `ferdig`, `delvis` eller `avvik`. `sjekk` og `sjekk_av` er JSON med avkrysninger (`true`, `false` eller `"na"` = ikke aktuelt) og hvem som kvitterte hvert punkt. `claim_at`/`claim_until` er reservasjonen, og `tid_ms` er samlet behandlingstid. `kvittert_by`/`kvittert_at`/`kvittert_notat` er kvitteringen av et avvik (hvem, når, kryptert kommentar); nullstilles når brukeren får ny status |
 | `users` | Kontoer med rolle. `must_change` = 1 betyr at startpassordet må byttes ved neste innlogging |
 | `logg` | Alle handlinger, med EPJ-ID lagret direkte så historikken overlever «Slett alle». Slettes aldri |
-| `settings` | Oppsett som nøkkel/JSON-verdi, f.eks. migreringsnavn, sjekkliste og instruksjoner per punkt |
-| `bilder` | Instruksjonsbilder (PNG, JPEG eller WebP, base64, maks 600 kB). Slettes når ingen punkter bruker dem |
+| `settings` | Oppsett som nøkkel/JSON-verdi, f.eks. migreringsnavn, sjekkliste og instruksjoner per punkt, og hjelpetekst per rolle (`hjelp:admin`, `hjelp:medarbeider`, `hjelp:leser`; mangler nøkkelen, gjelder standardteksten i `server/defaults.js`) |
+| `bilder` | Bilder i instruksjoner og hjelp (PNG, JPEG eller WebP, base64, maks 600 kB). Slettes når verken punkter eller hjelpetekster bruker dem |
 | `kunngjoringer` | Kunngjøringer som vises som banner på migreringssiden. `niva` er `info` eller `viktig`, `aktiv` slår den av/på, `til` er valgfritt utløp. Maks 50, 500 tegn |
 | `screens` | Infoskjermer med egen lenke og valgfri IP-liste |
 | `sessions`, `login_tokens` | Innloggingsøkter og engangslenker, lagret som SHA-256-hash |
@@ -418,6 +418,11 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   migreringssiden for alle innloggede, med en gang (live). Type *Info* (blå) eller *Viktig* (gul), av/på uten å slette,
   og valgfritt tidspunkt da den skjules av seg selv. Hver medarbeider kan lukke en kunngjøring i sin nettleser; endres
   den, vises den igjen. Ren tekst (ingen HTML), maks 500 tegn. Vises ikke på infoskjermene. Endringer logges.
+- **Hjelp («?»):** knappen øverst til høyre (på mobil: øverst på Migrer-siden og under Konto) viser hjelp tilpasset rollen
+  man er logget inn med: medarbeider, kun lesing eller koordinator. Standardtekst i stikkordsform følger med. Koordinator
+  endrer teksten og legger til opptil fire bilder per rolle under **Admin → Hjelp**, med forhåndsvisning og «Tilbakestill»
+  til standard. Enkel formatering: `## Overskrift` og `- punkt`. Ren tekst (ingen HTML), maks 4000 tegn. Endringer logges.
+  Ingen databasemigrering: tekstene lagres i `settings`.
 - **Manuell migreringsliste (koordinator):** **Admin → Eksport** laster ned hele lista som Excel (oversikt, alle brukere
   og ett ark per avdeling) eller CSV: status, hvem, hvert sjekkpunkt (✓ med navn, «Ikke aktuelt» med navn, eller ☐), hva som mangler, notat/avvik
   og tomme kolonner for manuelt utført av og dato. Det som gjenstår står først. Brukes som reserve hvis systemet faller ut.
@@ -813,6 +818,7 @@ test/
   slett-kontoer.test.js   sletting av ubrukte kontoer
   instruksjoner.test.js   instruksjoner og bilder per sjekkpunkt
   kunngjoringer.test.js   kunngjøringer: tilgang, validering, utløp, live-oppdatering
+  hjelp.test.js           hjelp per rolle: standardtekst, endring, forhåndsvisning, tilgang, bilder, tilbakestilling
   avvik.test.js           kvittering av avvik: tilgang, kryptering, angre, nullstilling ved ny status, infoskjerm
   migreringsliste.test.js manuell migreringsliste (JSON og CSV)
   utlopt.test.js          utløpt reservasjon

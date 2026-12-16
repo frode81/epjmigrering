@@ -1,15 +1,6 @@
 // Cloudflare D1-adapter med samme asynkrone grensesnitt som SQLite-adapteret (db.js).
 // D1 har ingen interaktive transaksjoner: atomiske endringer gjøres med batch() eller som én enkelt SQL-setning.
-import { param, returnsRows } from './sql.js';
-
-const sqlValue = (v) => {
-  if (v === null || v === undefined) return 'NULL';
-  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'NULL';
-  const s = String(v).replace(/'/g, "''");
-  return "'" + s + "'"; // linjeskift er lov inne i en SQL-streng; lange kjeder av char(10) ville truffet SQLite sin uttrykksdybde ved gjenoppretting
-};
-// Tabeller som tas med i sikkerhetskopien (ikke økter, innloggingslenker, skjermlenker eller teller for innloggingsforsøk).
-const DUMP_TABLES = ['users', 'settings', 'avdelinger', 'brukere', 'logg', 'bilder', 'kunngjoringer'];
+import { dumpSql, param, returnsRows } from './sql.js';
 
 export function d1Db(d1) {
   const bind = (sql, p = []) => d1.prepare(sql).bind(...p.map(param));
@@ -29,22 +20,11 @@ export function d1Db(d1) {
     },
     /** SQL-fil med INSERT-setninger for alle data. Gjenopprett med `wrangler d1 execute DB --remote --file=…` mot en database der migreringene er kjørt. */
     async backup() {
-      const out = ['-- EPJ-migrering: sikkerhetskopi (data). Kjør migreringene først, deretter: npx wrangler d1 execute DB --remote --file=<denne fila>'];
-      for (const t of DUMP_TABLES) {
-        for (let last = -1; ;) {
-          const key = t === 'settings' ? 'key' : 'id';
-          const rows = t === 'settings'
-            ? (await db.all('SELECT * FROM settings ORDER BY key')).slice(0)
-            : await db.all(`SELECT * FROM ${t} WHERE id > ? ORDER BY id LIMIT 500`, [last]);
-          for (const r of rows) {
-            const cols = Object.keys(r);
-            out.push(`INSERT OR REPLACE INTO ${t}(${cols.join(', ')}) VALUES (${cols.map((c) => sqlValue(r[c])).join(', ')});`);
-          }
-          if (t === 'settings' || rows.length < 500) break;
-          last = rows[rows.length - 1][key];
-        }
-      }
-      return { body: out.join('\n') + '\n', type: 'application/sql; charset=utf-8', ext: 'sql' };
+      const body = await dumpSql(db, {
+        header: ['-- EPJ-migrering: sikkerhetskopi (data). Kjør migreringene først, deretter: npx wrangler d1 execute DB --remote --file=<denne fila>'],
+        insert: (t, cols, vals) => `INSERT OR REPLACE INTO ${t}(${cols}) VALUES (${vals});`,
+      });
+      return { body, type: 'application/sql; charset=utf-8', ext: 'sql' };
     },
   };
   return db;

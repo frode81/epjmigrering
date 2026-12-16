@@ -1,7 +1,8 @@
 // Opprett eller tilbakestill en koordinator-konto fra kommandolinjen (Docker/Node).
 //   npm run create-admin -- <brukernavn> "<Fullt navn>" <passord>
+// Bruker samme database som appen: PostgreSQL når DATABASE_URL er satt, ellers SQLite (DB_FILE).
 // For Cloudflare D1: opprett første koordinator via siden (se README).
-import { openDb } from './db.js';
+import { openDatabase } from './open.js';
 import { hashPassword, validatePassword, validateUsername } from './auth.js';
 
 const [username, name, password] = process.argv.slice(2);
@@ -12,7 +13,7 @@ if (!username || !name || !password) {
 const err = validateUsername(username) || validatePassword(password);
 if (err) { console.error(err); process.exit(1); }
 
-const db = openDb(process.env.DB_FILE || './data/epj-migrering.sqlite');
+const { db } = await openDatabase();
 const pw = await hashPassword(password);
 const existing = await db.get('SELECT id FROM users WHERE username = ?', [username]);
 if (existing) {
@@ -25,4 +26,4 @@ if (existing) {
   await db.run(`INSERT INTO users(username, name, pw, role, active, created_at) VALUES (?, ?, ?, 'admin', 1, ?)`, [username, name, pw, Date.now()]);
   console.log(`Opprettet koordinator ${username}.`);
 }
-db.close();
+await db.close();

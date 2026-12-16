@@ -9,7 +9,7 @@ import { HttpError, bad, conflict } from './errors.js';
 import { parseAllow, ipAllowed, parseTrustProxy, clientIp } from './ip.js';
 import { openVault, parseKey } from './vault.js';
 import { deviceOf, screenRow, screenUsers } from './hub.js';
-import { batchChunked } from './sql.js';
+import { batchChunked, isUniqueError } from './sql.js';
 import {
   ROLES, SESSION_MS, LOGIN_LINK_MS, COOKIE, hashPassword, verifyPassword, validatePassword, validateUsername,
   newToken, tokenHash, parseCookies, LoginLimiter, startPassword, usernameFrom,
@@ -488,7 +488,7 @@ export async function createApp(db, opts = {}) {
   app.post('/api/screens', auth, admin, async (c) => {
     const name = screenName(bodyOf(c).name);
     if ((await db.get('SELECT COUNT(*) n FROM screens')).n >= 30) throw conflict('Maks 30 skjermer.');
-    const { lastId: id } = await db.run('INSERT INTO screens(name, token, created_at) VALUES (?, ?, ?)', [name, vault.enc(newToken()), Date.now()]);
+    const { id } = await db.get('INSERT INTO screens(name, token, created_at) VALUES (?, ?, ?) RETURNING id', [name, vault.enc(newToken()), Date.now()]);
     await logEvent(c.get('user').id, null, 'infoskjerm opprettet', { id, name });
     return screenJson(c, id);
   });
@@ -546,19 +546,37 @@ export async function createApp(db, opts = {}) {
       // ellers kunne den andre overskrive avkrysninger eller notat fra den første uten å oppdage det.
       const now = Math.max(Date.now(), (r.updated_at || 0) + 1);
       const m = await fn(r, now);
-      const res = await db.run(
-        `UPDATE brukere SET ${m.set} WHERE id = ? AND status = ? AND claim_by IS ? AND claim_until = ? AND updated_at = ?`,
+      // RETURNING gir raden slik denne endringen lagret den. En ny lesing etterpå kunne ha sett en senere, samtidig endring.
+      const [saved] = await db.all(
+        `UPDATE brukere SET ${m.set} WHERE id = ? AND status = ? AND claim_by IS ? AND claim_until = ? AND updated_at = ? RETURNING *`,
         [...m.args, r.id, r.status, r.claim_by, r.claim_until, r.updated_at]);
-      if (res.changes) { await m.after?.(); return getRow(r.id); }
+      if (saved) { await m.after?.(); return saved; }
     }
     throw conflict('Brukeren ble endret samtidig av noen andre. Prøv igjen.');
   }
   /** Slipp alle andre aktive reservasjoner brukeren har (én bruker om gangen). Returnerer id-ene som ble sluppet. */
-  // Bare reservasjoner som er eldre enn den som beholdes slippes (ved lik tid: lavere id). Hvis samme bruker henter to samtidig,
-  // slipper dermed nøyaktig én av dem den andre, og brukeren sitter igjen med én reservasjon.
-  async function releaseOthers(uid, keepId, now, keepUntil) {
-    const rows = await db.all(`UPDATE brukere SET claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = MAX(updated_at + 1, ?) WHERE claim_by = ? AND status = 'ny' AND claim_until > ? AND id <> ? AND (claim_until < ? OR (claim_until = ? AND id < ?)) RETURNING id`, [now, uid, now, keepId, keepUntil, keepUntil, keepId]);
+  // Den nyeste reservasjonen (claim_at, ved lik tid: høyest id) beholdes, uansett hvem som kaller. Henter samme bruker to
+  // samtidig, ser det siste av kallene begge reservasjonene og slipper den eldste, så brukeren sitter igjen med én.
+  // (Kalles alltid rett etter at den nye reservasjonen er lagret.)
+  async function releaseOthers(uid, now) {
+    const rows = await db.all(`UPDATE brukere SET claim_by = NULL, claim_until = 0, claim_at = 0, updated_at = MAX(updated_at + 1, ?)
+      WHERE claim_by = ? AND status = 'ny' AND claim_until > ?
+        AND id <> (SELECT id FROM brukere WHERE claim_by = ? AND status = 'ny' AND claim_until > ? ORDER BY claim_at DESC, id DESC LIMIT 1)
+      RETURNING id`, [now, uid, now, uid, now]);
     return rows.map((r) => r.id);
+  }
+  /**
+   * Velg-og-reserver i én setning (claim). I SQLite og D1 kjøres setningene etter hverandre, så den lykkes alltid når noe er ledig.
+   * I PostgreSQL kan to samtidige setninger velge samme rad; den som kommer sist finner den opptatt og får ingen rad.
+   * Da prøves det igjen så lenge det fortsatt finnes en ledig (ledig() gir en rad).
+   */
+  async function tryClaim(claim, ledig) {
+    for (let i = 0; i < 20; i++) {
+      const [row] = await claim();
+      if (row) return row;
+      if (!(await ledig())) return null;
+    }
+    return null;
   }
   const rowJson = async (c, row) => { await pushRows([row.id]); return c.json({ bruker: rowOut(row) }); };
 
@@ -580,30 +598,34 @@ export async function createApp(db, opts = {}) {
     // «Delvis ferdige»: hent den som ble delvis ferdig for lengst tid siden og åpne den på nytt for meg, i én setning.
     // En annen som tar samme rad samtidig finner at den ikke lenger er «delvis», og får neste (eller ingen).
     if (body.status === 'delvis') {
-      const [pick] = await db.all(
+      const ex = exclude != null ? [exclude] : [];
+      const ledig = `SELECT id FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''}`;
+      const pick = await tryClaim(() => db.all(
         `UPDATE brukere SET status = 'ny', done_by = NULL, done_at = 0, claim_by = ?, claim_until = ?, claim_at = ?, updated_at = MAX(updated_at + 1, ?)
-         WHERE id = (SELECT id FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY done_at, rad LIMIT 1) AND status = 'delvis' RETURNING *`,
-        [uid, now + CLAIM_MS, now, now, ...args, ...(exclude != null ? [exclude] : [])]);
+         WHERE id = (${ledig} ORDER BY done_at, rad LIMIT 1) AND status = 'delvis' RETURNING *`,
+        [uid, now + CLAIM_MS, now, now, ...args, ...ex]), () => db.get(`${ledig} LIMIT 1`, [...args, ...ex]));
       if (!pick) {
-        const any = (await db.get(`SELECT COUNT(*) n FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''}`, [...args, ...(exclude != null ? [exclude] : [])])).n;
+        const any = (await db.get(`SELECT COUNT(*) n FROM brukere WHERE status = 'delvis'${scope}${exclude != null ? ' AND id <> ?' : ''}`, [...args, ...ex])).n;
         return c.json({ bruker: null, busy: any > 0 });
       }
-      const released = await releaseOthers(uid, pick.id, now, now + CLAIM_MS);
+      const released = await releaseOthers(uid, now);
       await logEvent(uid, pick.id, 'gjenåpnet', { fra: 'delvis' });
       await pushRows([...released, pick.id]);
       return c.json({ bruker: rowOut(pick), busy: false });
     }
     // Velg og reserver første ledige i én setning, så to medarbeidere aldri får samme bruker.
-    const [got] = await db.all(
+    const ex = exclude != null ? [exclude] : [];
+    const ledig = `SELECT id FROM brukere WHERE status = 'ny' AND (claim_by IS NULL OR claim_until <= ?)${scope}${exclude != null ? ' AND id <> ?' : ''}`;
+    const got = await tryClaim(() => db.all(
       `UPDATE brukere SET claim_by = ?, claim_until = ?, claim_at = ?, updated_at = MAX(updated_at + 1, ?)
-       WHERE id = (SELECT id FROM brukere WHERE status = 'ny' AND (claim_by IS NULL OR claim_until <= ?)${scope}${exclude != null ? ' AND id <> ?' : ''} ORDER BY rad LIMIT 1)
+       WHERE id = (${ledig} ORDER BY rad LIMIT 1)
          AND status = 'ny' AND (claim_by IS NULL OR claim_until <= ?) RETURNING *`,
-      [uid, now + CLAIM_MS, now, now, now, ...args, ...(exclude != null ? [exclude] : []), now]);
+      [uid, now + CLAIM_MS, now, now, now, ...args, ...ex, now]), () => db.get(`${ledig} LIMIT 1`, [now, ...args, ...ex]));
     if (!got) {
       const any = (await db.get(`SELECT COUNT(*) n FROM brukere WHERE status = 'ny'${scope}`, args)).n;
       return c.json({ bruker: null, busy: any > 0 });
     }
-    const released = await releaseOthers(uid, got.id, now, now + CLAIM_MS);
+    const released = await releaseOthers(uid, now);
     await logEvent(uid, got.id, 'reservert');
     await pushRows([...released, got.id]);
     return c.json({ bruker: rowOut(got), busy: false });
@@ -623,7 +645,7 @@ export async function createApp(db, opts = {}) {
         set: reopen ? "status = 'ny', done_by = NULL, done_at = 0, kvittert_by = NULL, kvittert_at = 0, kvittert_notat = NULL, claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?" : 'claim_by = ?, claim_until = ?, claim_at = ?, updated_at = ?',
         args: [uid, now + CLAIM_MS, reopen ? now : claimStart(r, uid, now), now],
         after: async () => {
-          changed.push(...await releaseOthers(uid, r.id, now, now + CLAIM_MS));
+          changed.push(...await releaseOthers(uid, now));
           if (reopen) await logEvent(uid, r.id, 'gjenåpnet', { fra: r.status });
           else await logEvent(uid, r.id, other ? 'overtatt' : 'reservert', other ? { fra: r.claim_by } : null);
         },
@@ -982,8 +1004,8 @@ export async function createApp(db, opts = {}) {
     // får aldri samme radnummer. Antallet telles fra det som faktisk ble lagt inn: en ID som en samtidig import
     // rakk å legge inn først, regnes som hoppet over.
     const stmts = [
-      ...nyeAvd.map((n) => ['INSERT OR IGNORE INTO avdelinger(navn) VALUES (?)', [n]]),
-      ...rows.map(([id, navn]) => ["INSERT OR IGNORE INTO brukere(epj_id, avd_id, status, rad, import_at, updated_at) VALUES (?, (SELECT id FROM avdelinger WHERE navn = ?), 'ny', (SELECT COALESCE(MAX(rad), 0) + 1 FROM brukere), ?, ?)", [id, navn, now, now]]),
+      ...nyeAvd.map((n) => ['INSERT INTO avdelinger(navn) VALUES (?) ON CONFLICT DO NOTHING', [n]]),
+      ...rows.map(([id, navn]) => ["INSERT INTO brukere(epj_id, avd_id, status, rad, import_at, updated_at) VALUES (?, (SELECT id FROM avdelinger WHERE navn = ?), 'ny', (SELECT COALESCE(MAX(rad), 0) + 1 FROM brukere), ?, ?) ON CONFLICT DO NOTHING", [id, navn, now, now]]),
     ];
     const res = await batchChunked(db, stmts);
     rows.forEach(([, navn], i) => {
@@ -1185,9 +1207,9 @@ export async function createApp(db, opts = {}) {
     if (await db.get('SELECT id FROM users WHERE username = ?', [username.trim()])) throw taken();
     let id;
     try {
-      ({ lastId: id } = await db.run('INSERT INTO users(username, name, pw, role, active, created_at) VALUES (?, ?, ?, ?, 1, ?)',
+      ({ id } = await db.get('INSERT INTO users(username, name, pw, role, active, created_at) VALUES (?, ?, ?, ?, 1, ?) RETURNING id',
         [username.trim(), navn, await hashPassword(password), role, Date.now()]));
-    } catch (e) { if (/UNIQUE/i.test(String(e?.message))) throw taken(); throw e; }
+    } catch (e) { if (isUniqueError(e)) throw taken(); throw e; }
     await logEvent(c.get('user').id, null, 'konto opprettet', { id, username, role });
     await hub.broadcast({ t: 'users', users: await userNames() });
     return c.json({ user: publicUser(await db.get('SELECT * FROM users WHERE id = ?', [id])) });
@@ -1227,11 +1249,11 @@ export async function createApp(db, opts = {}) {
       }
       const password = startPassword();
       try {
-        const { lastId: id } = await db.run('INSERT INTO users(username, name, pw, role, active, created_at, must_change) VALUES (?, ?, ?, ?, 1, ?, 1)',
+        const { id } = await db.get('INSERT INTO users(username, name, pw, role, active, created_at, must_change) VALUES (?, ?, ?, ?, 1, ?, 1) RETURNING id',
           [username, name, await hashPassword(password), role, Date.now()]);
         taken.add(username.toLowerCase());
         created.push({ id, name, username, role, password });
-      } catch (e) { if (/UNIQUE/i.test(String(e?.message))) fail('Brukernavnet er allerede i bruk.'); else throw e; }
+      } catch (e) { if (isUniqueError(e)) fail('Brukernavnet er allerede i bruk.'); else throw e; }
     }
     if (created.length) {
       await logEvent(c.get('user').id, null, 'kontoer importert', { antall: created.length, brukernavn: created.map((u) => u.username) });

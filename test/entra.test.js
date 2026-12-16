@@ -4,8 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
-import { openDb } from '../server/db.js';
-import { makeApp, startApp } from './helpers.js';
+import { makeApp, startApp, testDb } from './helpers.js';
 import { parseLoginConfig, roleFromClaims } from '../server/entra.js';
 
 const TENANT = randomUUID(), CLIENT = randomUUID(), SECRET = 'hemmelig-klientnokkel';
@@ -103,7 +102,7 @@ describe('innstillinger', () => {
     assert.equal(parseLoginConfig({ ...ok, PUBLIC_URL: 'https://migrering.kommune.no/' }).entra.publicUrl, 'https://migrering.kommune.no');
   });
   test('createApp starter ikke med halvt oppsett', async () => {
-    await assert.rejects(makeApp(openDb(':memory:'), { login: { INNLOGGING: 'begge', ENTRA_TENANT_ID: TENANT } }), /ENTRA_CLIENT_ID/);
+    await assert.rejects(makeApp(await testDb(), { login: { INNLOGGING: 'begge', ENTRA_TENANT_ID: TENANT } }), /ENTRA_CLIENT_ID/);
   });
   test('roller fra Entra', () => {
     assert.equal(roleFromClaims(['Leser', 'Koordinator']), 'admin');
@@ -118,7 +117,7 @@ describe('INNLOGGING=begge', () => {
   let fx, srv, db, admin;
   before(async () => {
     fx = await fakeEntra();
-    db = openDb(':memory:');
+    db = await testDb();
     srv = await startApp(db, { login: { INNLOGGING: 'begge', ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: SECRET, ENTRA_AUTHORITY: fx.base } });
     admin = client(srv.base);
     assert.equal((await admin('POST', '/api/setup', { username: 'koord', name: 'Koordinator', password: 'passord123' })).status, 200);
@@ -218,7 +217,7 @@ describe('INNLOGGING=entra', () => {
   let fx, srv;
   before(async () => {
     fx = await fakeEntra();
-    srv = await startApp(openDb(':memory:'), { login: { INNLOGGING: 'entra', ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: SECRET, ENTRA_AUTHORITY: fx.base, ENTRA_OKT_TIMER: '8' } });
+    srv = await startApp(await testDb(), { login: { INNLOGGING: 'entra', ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: SECRET, ENTRA_AUTHORITY: fx.base, ENTRA_OKT_TIMER: '8' } });
   });
   after(() => { srv.close(); fx.close(); });
 
@@ -242,7 +241,7 @@ describe('INNLOGGING=entra', () => {
 
 describe('INNLOGGING=passord (standard)', () => {
   let srv;
-  before(async () => { srv = await startApp(openDb(':memory:')); });
+  before(async () => { srv = await startApp(await testDb()); });
   after(() => srv.close());
   test('Microsoft-endepunktene finnes ikke', async () => {
     const cl = client(srv.base);

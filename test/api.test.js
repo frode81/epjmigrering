@@ -374,6 +374,21 @@ test('sikkerhetskopi: kun koordinator, gyldig fil uten økter', async () => {
     assert.ok((await db.get(`SELECT COUNT(*) n FROM logg WHERE handling = 'sikkerhetskopi lastet ned'`)).n >= 1);
     return;
   }
+  if (db.kind === 'd1') {
+    assert.match(r.headers.get('content-disposition'), /epj-migrering-backup-\d{4}-\d{2}-\d{2}\.sql"/);
+    const sql = await r.text();
+    assert.match(sql, /^-- EPJ-migrering: sikkerhetskopi/);
+    assert.doesNotMatch(sql, /INTO (sessions|login_tokens|screens|rate_limits)\b/);
+    // Gjenoppretting i en ny D1-database (som `wrangler d1 execute --file`) gir de samme dataene
+    const { splitSql } = await import('./d1-helper.js');
+    const ny = await testDb();
+    try {
+      await ny.d1.batch(splitSql(sql).map((st) => ny.d1.prepare(st)));
+      for (const t of ['users', 'brukere', 'avdelinger', 'bilder', 'kunngjoringer', 'settings']) assert.equal((await ny.get(`SELECT COUNT(*) n FROM ${t}`)).n, (await db.get(`SELECT COUNT(*) n FROM ${t}`)).n, t);
+      assert.ok((await ny.get('SELECT COUNT(*) n FROM logg')).n >= (await db.get('SELECT COUNT(*) n FROM logg')).n - 1);
+    } finally { await ny.close(); }
+    return;
+  }
   assert.match(r.headers.get('content-disposition'), /epj-migrering-backup-\d{4}-\d{2}-\d{2}\.sqlite/);
   const buf = Buffer.from(await r.arrayBuffer());
   assert.equal(buf.subarray(0, 15).toString(), 'SQLite format 3');

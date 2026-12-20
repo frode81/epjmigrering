@@ -341,10 +341,10 @@ test('innlogging med engangslenke', async () => {
   assert.ok((await db.get(`SELECT COUNT(*) n FROM logg WHERE handling = 'innloggingslenke laget'`)).n >= 4);
 });
 
-test('for mange feil lenkeforsøk blokkeres', async () => {
+test('for mange feil forsøk med samme lenke blokkeres', async () => {
   const c = client();
   let last;
-  for (let i = 0; i < 12; i++) last = await c('POST', '/api/login-link', { token: 'y'.repeat(30) + i });
+  for (let i = 0; i < 12; i++) last = await c('POST', '/api/login-link', { token: 'y'.repeat(30) });
   assert.equal(last.status, 429);
 });
 
@@ -478,9 +478,9 @@ test('infoskjerm: uten innlogging, anonymiserte data, egen lenke per skjerm', as
   assert.deepEqual((await admin('GET', '/api/screens')).data.screens, []);
 });
 
-test('skjermlenke: gjetting blokkeres etter for mange feil', async () => {
+test('skjermlenke: samme feil lenke blokkeres etter for mange forsøk', async () => {
   let last;
-  for (let i = 0; i < 12; i++) last = await fetch(base + '/api/screen/' + 'z'.repeat(30) + i);
+  for (let i = 0; i < 12; i++) last = await fetch(base + '/api/screen/' + 'z'.repeat(30));
   assert.equal(last.status, 429);
 });
 

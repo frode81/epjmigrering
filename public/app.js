@@ -1797,7 +1797,7 @@ function usersCard(){
   };
   return `<div class="card pad">
     <h2>Medarbeidere og tilgang</h2>
-    <p class="sub" style="margin-top:-4px;line-height:1.6">Opprett en konto per person. <b>Medarbeider</b> kan migrere, <b>Kun lesing</b> kan se status, <b>Koordinator</b> har full tilgang. Del adressen <code>${esc(location.origin)}/#migrer</code> (mobil) eller <code>${esc(location.origin)}/#dashboard</code> (oversikt). For skjermer uten innlogging, se fanen Infoskjerm.${S.login?.entra?` <b>Microsoft-innlogging er slått på${S.login.passord?' (i tillegg til passord)':''}.</b> Kontoer opprettes automatisk første gang noen med en rolle i Entra ID logger inn, og en konto med brukernavn lik personens e-post eller delen før @ kobles til Microsoft.`:''}</p>
+    <p class="sub" style="margin-top:-4px;line-height:1.6">Opprett en konto per person. <b>Medarbeider</b> kan migrere, <b>Kun lesing</b> kan se status, <b>Koordinator</b> har full tilgang. Del adressen <code>${esc(location.origin)}/#migrer</code> (mobil) eller <code>${esc(location.origin)}/#dashboard</code> (oversikt). For skjermer uten innlogging, se fanen Infoskjerm.${S.login?.entra?` <b>Microsoft-innlogging er slått på${S.login.passord?' (i tillegg til passord)':''}.</b> Kontoer opprettes automatisk første gang noen med en rolle i Entra ID logger inn, og en konto med brukernavn lik personens hele e-postadresse kobles til Microsoft.`:''}</p>
     ${S.newUserOpen?`<form data-form="newUser" class="newuser">
       <h3 style="margin:0 0 12px;font-size:16px">Ny konto</h3>
       <div class="two">

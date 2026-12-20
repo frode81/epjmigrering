@@ -341,10 +341,10 @@ test('innlogging med engangslenke', async () => {
   assert.ok((await db.get(`SELECT COUNT(*) n FROM logg WHERE handling = 'innloggingslenke laget'`)).n >= 4);
 });
 
-test('for mange feil lenkeforsøk blokkeres', async () => {
+test('for mange feil forsøk med samme lenke blokkeres', async () => {
   const c = client();
   let last;
-  for (let i = 0; i < 12; i++) last = await c('POST', '/api/login-link', { token: 'y'.repeat(30) + i });
+  for (let i = 0; i < 12; i++) last = await c('POST', '/api/login-link', { token: 'y'.repeat(30) });
   assert.equal(last.status, 429);
 });
 
@@ -372,6 +372,21 @@ test('sikkerhetskopi: kun koordinator, gyldig fil uten økter', async () => {
       await ny.run("INSERT INTO avdelinger(navn) VALUES ('Etter gjenoppretting')");
     } finally { await ny.close(); }
     assert.ok((await db.get(`SELECT COUNT(*) n FROM logg WHERE handling = 'sikkerhetskopi lastet ned'`)).n >= 1);
+    return;
+  }
+  if (db.kind === 'd1') {
+    assert.match(r.headers.get('content-disposition'), /epj-migrering-backup-\d{4}-\d{2}-\d{2}\.sql"/);
+    const sql = await r.text();
+    assert.match(sql, /^-- EPJ-migrering: sikkerhetskopi/);
+    assert.doesNotMatch(sql, /INTO (sessions|login_tokens|screens|rate_limits)\b/);
+    // Gjenoppretting i en ny D1-database (som `wrangler d1 execute --file`) gir de samme dataene
+    const { splitSql } = await import('./d1-helper.js');
+    const ny = await testDb();
+    try {
+      await ny.d1.batch(splitSql(sql).map((st) => ny.d1.prepare(st)));
+      for (const t of ['users', 'brukere', 'avdelinger', 'bilder', 'kunngjoringer', 'settings']) assert.equal((await ny.get(`SELECT COUNT(*) n FROM ${t}`)).n, (await db.get(`SELECT COUNT(*) n FROM ${t}`)).n, t);
+      assert.ok((await ny.get('SELECT COUNT(*) n FROM logg')).n >= (await db.get('SELECT COUNT(*) n FROM logg')).n - 1);
+    } finally { await ny.close(); }
     return;
   }
   assert.match(r.headers.get('content-disposition'), /epj-migrering-backup-\d{4}-\d{2}-\d{2}\.sqlite/);
@@ -478,9 +493,9 @@ test('infoskjerm: uten innlogging, anonymiserte data, egen lenke per skjerm', as
   assert.deepEqual((await admin('GET', '/api/screens')).data.screens, []);
 });
 
-test('skjermlenke: gjetting blokkeres etter for mange feil', async () => {
+test('skjermlenke: samme feil lenke blokkeres etter for mange forsøk', async () => {
   let last;
-  for (let i = 0; i < 12; i++) last = await fetch(base + '/api/screen/' + 'z'.repeat(30) + i);
+  for (let i = 0; i < 12; i++) last = await fetch(base + '/api/screen/' + 'z'.repeat(30));
   assert.equal(last.status, 429);
 });
 

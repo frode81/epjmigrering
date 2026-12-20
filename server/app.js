@@ -238,6 +238,11 @@ export async function createApp(db, opts = {}) {
   const canWrite = (c, next) => (c.get('user')?.role === 'leser' ? Promise.reject(new HttpError(403, 'Du har bare lesetilgang.', 'forbidden')) : next());
   const admin = (c, next) => (c.get('user')?.role === 'admin' ? next() : Promise.reject(new HttpError(403, 'Kun for koordinator.', 'forbidden')));
   const tooMany = (msg) => new HttpError(429, msg || 'For mange forsøk. Vent 15 minutter og prøv igjen.', 'rate_limited');
+  // Nøkkel i innloggingsbegrensningen for innlogging med lenke, skjermlenke og Microsoft: én teller per lenke (eller per
+  // Microsoft-forsøk), ikke én felles for hele IP-adressen. Ellers ville noen få feil (en brukt lenke som åpnes igjen, en TV med
+  // gammel skjermlenke som prøver igjen hvert 5. sekund, folk uten rolle i Entra ID) stengt alle bak samme IP (NAT) ute i 15
+  // minutter. Gjetting med mange ulike lenker begrenses fortsatt av grensen per IP (LOGIN_IP_MAX).
+  const lenkeKey = (type, tok) => `${type}:${tokenHash(String(tok ?? '')).slice(0, 32)}`;
 
   /* ---------------- autentisering ---------------- */
   // login: hvilke innloggingsmåter som er slått på, så innloggingssiden viser riktige knapper.
@@ -291,8 +296,8 @@ export async function createApp(db, opts = {}) {
   app.post('/api/login-link', async (c) => {
     if (!login.passord) throw passordAv();
     const { token } = bodyOf(c);
-    const ip = ipOf(c);
-    if (!(await limiter.take(ip, 'lenke'))) throw tooMany();
+    const ip = ipOf(c), lk = lenkeKey('lenke', token);
+    if (!(await limiter.take(ip, lk))) throw tooMany();
     const invalid = async () => new HttpError(401, 'Lenken er ugyldig, brukt eller utløpt. Be koordinatoren om en ny.', 'bad_link');
     if (typeof token !== 'string' || token.length < 20 || token.length > 100) throw await invalid();
     // engangs: DELETE ... RETURNING gjør at to samtidige forsøk aldri begge lykkes
@@ -301,7 +306,7 @@ export async function createApp(db, opts = {}) {
     const u = await db.get('SELECT * FROM users WHERE id = ?', [t.user_id]);
     if (!u || !u.active) throw new HttpError(401, 'Kontoen er deaktivert.', 'bad_link');
     if (u.entra_oid) throw await invalid(); // kontoen er koblet til Microsoft etter at lenken ble laget
-    await limiter.ok(ip, 'lenke');
+    await limiter.ok(ip, lk);
     await startSession(c, u.id);
     await logEvent(u.id, null, 'innlogging med lenke');
     return c.json({ user: publicUser(u) });
@@ -338,12 +343,14 @@ export async function createApp(db, opts = {}) {
     app.get('/api/auth/entra/callback', async (c) => {
       const q = c.req.query();
       if (q.error) { console.warn('Entra ID:', q.error, String(q.error_description || '').split('\n')[0]); return fail(c, q.error === 'access_denied' ? 'avbrutt' : 'feil'); }
-      const ip = ipOf(c);
-      if (!(await limiter.take(ip, 'entra'))) return fail(c, 'forsok');
+      const ip = ipOf(c), lk = lenkeKey('entra', q.state);
+      if (!(await limiter.take(ip, lk))) return fail(c, 'forsok');
       let id;
       try {
         id = await entra.finish({ code: q.code, state: q.state, cookie: parseCookies(c.req.header('cookie'))[OIDC_COOKIE], redirectUri: redirectUri(c) });
       } catch (e) { console.warn('Entra ID-innlogging feilet:', e?.message || e); return fail(c, 'feil'); }
+      // Microsoft har bekreftet hvem personen er: forsøket teller ikke som feil, selv om personen mangler rolle eller er deaktivert.
+      await limiter.ok(ip, lk);
       const role = roleFromClaims(id.roles);
       if (!role) return fail(c, 'ingen-rolle');
       const name = cleanName(id.name) || id.upn || 'Ukjent navn';
@@ -357,7 +364,6 @@ export async function createApp(db, opts = {}) {
         await hub.me(u.id);
       }
       if (!u.active) return fail(c, 'deaktivert');
-      await limiter.ok(ip, 'entra');
       oidcCookie(c, '', 0);
       await startSession(c, u.id, login.entra.sessionMs);
       await logEvent(u.id, null, 'innlogging med Microsoft');
@@ -366,12 +372,12 @@ export async function createApp(db, opts = {}) {
 
     /**
      * Første Microsoft-innlogging for en person. Finnes det en konto uten Microsoft-kobling med brukernavn lik personens
-     * UPN/e-post, eller lik delen før @ (kari.nordmann@kommune.no → kari.nordmann), kobles den, slik at historikken
-     * følger med. Passordet og innloggingslenkene til kontoen slutter da å virke. Ellers opprettes en ny konto.
+     * hele e-postadressen/UPN-en (kari.nordmann@kommune.no), kobles den, slik at historikken følger med. Passordet og
+     * innloggingslenkene til kontoen slutter da å virke. Ellers opprettes en ny konto. Bare hele adresser kobles: en
+     * konto som heter «kari» skal ikke kunne overtas av kari@… (eller av en annen med samme navn før @).
      */
     async function linkOrCreate(id, role, name) {
-      const local = id.upn.includes('@') ? id.upn.split('@')[0] : '';
-      for (const cand of [id.upn, id.email, local].filter((x, i, a) => x && a.indexOf(x) === i)) {
+      for (const cand of [id.upn, id.email].filter((x, i, a) => x && x.includes('@') && a.indexOf(x) === i)) {
         const u = await db.get('SELECT * FROM users WHERE username = ? AND entra_oid IS NULL', [cand]);
         if (!u) continue;
         const r = await db.run("UPDATE users SET entra_oid = ?, pw = '!entra', must_change = 0, role = ?, name = ? WHERE id = ? AND entra_oid IS NULL", [id.oid, role, name, u.id]);
@@ -448,12 +454,12 @@ export async function createApp(db, opts = {}) {
   /** Slå opp skjermen fra lenken, sjekk IP og oppdater «sist sett». */
   async function screenGuard(c) {
     const ip = ipOf(c);
-    if (!(await limiter.take(ip, 'skjerm'))) throw tooMany('For mange forsøk. Vent litt og prøv igjen.');
-    const got = String(c.req.param('token') || '');
+    const got = String(c.req.param('token') || ''), lk = lenkeKey('skjerm', got);
+    if (!(await limiter.take(ip, lk))) throw tooMany('For mange forsøk. Vent litt og prøv igjen.');
     const scr = got.length >= 20 && got.length <= 100 ? (await db.all('SELECT * FROM screens ORDER BY id')).find((r) => hashEq(got, tokOf(r))) : null;
     // Feil IP gir samme svar som feil lenke, så ingen får bekreftet at lenken finnes.
     if (!scr || !ipAllowed(scr.allow, ip)) throw notFoundScreen();
-    await limiter.ok(ip, 'skjerm'); // vellykket oppslag nullstiller telleren, slik at skjermer som oppdaterer ofte ikke blir sperret
+    await limiter.ok(ip, lk); // vellykket oppslag nullstiller telleren, slik at skjermer som oppdaterer ofte ikke blir sperret
     c.set('screenLink', true); // Referrer-Policy: no-referrer, så lenken ikke lekker
     await touchScreen(scr.id);
     return scr;

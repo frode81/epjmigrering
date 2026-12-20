@@ -578,8 +578,8 @@ tofaktor og regler for betinget tilgang, og ingen trenger eget passord til appen
 Har en person flere roller, gjelder den med mest tilgang. Uten rolle slipper personen ikke inn.
 
 **Kontoer:** Første gang noen logger inn med Microsoft, kobles de til en eksisterende konto når brukernavnet er lik
-e-posten/UPN-en deres (`kari.nordmann@kommune.no`) eller delen før @ (`kari.nordmann`). Da følger historikken med, og det
-gamle passordet slutter å virke. Ellers opprettes en ny konto med UPN-en som brukernavn. For Microsoft-kontoer styres navn,
+hele e-postadressen/UPN-en deres (`kari.nordmann@kommune.no`). En konto som bare heter `kari.nordmann` kobles ikke (da
+kunne hvem som helst med samme navn før @ overta den). Da følger historikken med, og det gamle passordet slutter å virke. Ellers opprettes en ny konto med UPN-en som brukernavn. For Microsoft-kontoer styres navn,
 rolle og passord i Entra ID. Koordinatoren kan fortsatt deaktivere dem i appen, og da slipper de ikke inn selv om
 Microsoft godtar dem. En Microsoft-innlogging varer `ENTRA_OKT_TIMER` timer (standard 12) uten forlengelse, så en som
 mister tilgangen i Entra ID, er ute innen den tiden.
@@ -730,7 +730,7 @@ enheter som er godkjent for dette.
 - Deaktivering eller nytt passord logger kontoen ut på alle enheter umiddelbart og avslutter åpne live-forbindelser. Når du bytter eget passord, logges de andre enhetene ut.
 - **Engangslenke/QR for innlogging:** 256-bit token, virker én gang, utløper etter 24 timer, erstattes av en ny lenke og slettes ved deaktivering eller nytt passord. Tokenet ligger i URL-fragmentet (`#inn=…`) som aldri sendes til serveren, fjernes fra adressefeltet med en gang, og bare SHA-256 av det lagres. QR-koden lages i nettleseren.
 - **Microsoft Entra ID** (valgfritt): OpenID Connect med PKCE, `state` og `nonce` i en kortlivd `HttpOnly`-cookie (10 min). ID-tokenet hentes direkte fra Microsoft med klienthemmeligheten og kontrolleres (signatur mot Microsofts nøkler, utsteder, mottaker, utløp, nonce og tenant). Kontoer kobles på `oid`, ikke på navn eller e-post etter første kobling. Microsoft-innlogginger forlenges ikke (`ENTRA_OKT_TIMER`). Feilede forsøk telles i den samme begrensningen som passord.
-- Begrensning av forsøk (lagret i databasen) for innlogging, innloggingslenker, bytte av passord og skjermlenker: maks 10 feil per IP og brukernavn, og maks 100 feil per IP uansett brukernavn (`LOGIN_IP_MAX`; IPv6 telles per /64), per 15 minutter. Vellykkede forsøk og forsøk som avvises av grensen, teller ikke. Brukernavnet normaliseres (mellomrom og store/små bokstaver) før det telles. Tabellen har en øvre grense på 20 000 rader. Når den er full, lages det ingen nye rader per brukernavn, men grensen per IP gjelder fortsatt, så ingen kan stenge andre ute ved å fylle tabellen.
+- Begrensning av forsøk (lagret i databasen) for innlogging, innloggingslenker, bytte av passord og skjermlenker: maks 10 feil per IP og brukernavn (for innloggingslenker og skjermlenker: per IP og lenke, for Microsoft: per innloggingsforsøk), og maks 100 feil per IP uansett brukernavn (`LOGIN_IP_MAX`; IPv6 telles per /64), per 15 minutter. Vellykkede forsøk og forsøk som avvises av grensen, teller ikke. En Microsoft-innlogging der personen mangler rolle eller er deaktivert, teller heller ikke (Microsoft har bekreftet hvem det er). Slik stenger ikke en TV med gammel skjermlenke, en brukt lenke som åpnes igjen eller folk uten rolle i Entra ID alle andre bak samme IP ute. Brukernavnet normaliseres (mellomrom og store/små bokstaver) før det telles. Tabellen har en øvre grense på 20 000 rader. Når den er full, lages det ingen nye rader per brukernavn, men grensen per IP gjelder fortsatt, så ingen kan stenge andre ute ved å fylle tabellen.
 
 ### Kryptering av notater
 Sett `DATA_KEY` (eller `DATA_KEY_FILE`) så krypteres **notater, historikkdetaljer og skjermlenkene** i databasen med
@@ -865,6 +865,7 @@ docker start epj-migrering                # samme DATA_KEY som før
 npm run dev      # Docker/Node: restarter ved filendringer
 npm test         # alle tester (node:test) mot en database i minnet, ca. 3 sekunder
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/postgres npm test   # de samme testene mot PostgreSQL (eget skjema per test, slettes etterpå)
+TEST_DB=d1 npm test                                               # de samme testene mot Cloudflare D1 (lokalt via wrangler, ingen konto trengs)
 npm run lasttest # 200 medarbeidere migrerer 2000 brukere samtidig, ca. 1 minutt (se under)
 npm run e2e      # nettlesertester av brukerflyten (Playwright/Chromium), ca. 1 minutt (se under)
 npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
@@ -918,14 +919,17 @@ e2e/                      nettlesertester (Playwright): medarbeider, koordinator
 vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
 .githooks/pre-commit      kjører npm test før hver commit
-.github/workflows/        GitHub Actions: npm ci, npm test, npm audit og nettlesertester
+.github/workflows/        GitHub Actions: npm ci, npm test (SQLite, PostgreSQL og D1), npm audit og nettlesertester
 test/
-  helpers.js              starter appen mot en database i minnet (eller PostgreSQL med TEST_DATABASE_URL)
+  helpers.js              starter appen mot en database i minnet (PostgreSQL med TEST_DATABASE_URL, D1 med TEST_DB=d1)
+  d1-helper.js            ny, tom D1-database lokalt (wrangler getPlatformProxy) med migreringene kjørt
+  okt.test.js             innloggingsøkter: utløp, glidende fornyelse og opprydding
   postgres.test.js        PostgreSQL: oversetting av SQL, like migreringer og kolonner, store/små bokstaver
   api.test.js             hovedflyten: oppsett, kontoer, import, reservasjon, sjekkliste, logg, eksport, skjermer, sikkerhetshoder
   security.test.js        tilgang, CSRF, XSS, SQL-injeksjon, sesjoner, lekkasjer
   entra.test.js           Microsoft-innlogging mot en falsk Entra ID: innstillinger, roller, kobling av kontoer, falske tokens
   hardening.test.js       reservasjonsregler, to-person-regelen, innloggingsbegrensning per brukernavn og IP
+  delt-ip.test.js         mange bak samme IP (NAT): gamle skjermlenker og brukte innloggingslenker stenger ikke andre ute
   concurrency.test.js     samtidige reservasjoner, lagringer og importer, mellomrom i brukernavn
   migrations.test.js      databasemigreringene
   tidsbruk.test.js        tidsbruk, «Pågår nå», rapport, kontoimport og startpassord

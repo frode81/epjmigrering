@@ -530,8 +530,8 @@ tofaktor og regler for betinget tilgang, og ingen trenger eget passord til appen
 Har en person flere roller, gjelder den med mest tilgang. Uten rolle slipper personen ikke inn.
 
 **Kontoer:** Første gang noen logger inn med Microsoft, kobles de til en eksisterende konto når brukernavnet er lik
-e-posten/UPN-en deres (`kari.nordmann@kommune.no`) eller delen før @ (`kari.nordmann`). Da følger historikken med, og det
-gamle passordet slutter å virke. Ellers opprettes en ny konto med UPN-en som brukernavn. For Microsoft-kontoer styres navn,
+hele e-postadressen/UPN-en deres (`kari.nordmann@kommune.no`). En konto som bare heter `kari.nordmann` kobles ikke (da
+kunne hvem som helst med samme navn før @ overta den). Da følger historikken med, og det gamle passordet slutter å virke. Ellers opprettes en ny konto med UPN-en som brukernavn. For Microsoft-kontoer styres navn,
 rolle og passord i Entra ID. Koordinatoren kan fortsatt deaktivere dem i appen, og da slipper de ikke inn selv om
 Microsoft godtar dem. En Microsoft-innlogging varer `ENTRA_OKT_TIMER` timer (standard 12) uten forlengelse, så en som
 mister tilgangen i Entra ID, er ute innen den tiden.
@@ -817,6 +817,7 @@ docker start epj-migrering                # samme DATA_KEY som før
 npm run dev      # Docker/Node: restarter ved filendringer
 npm test         # alle tester (node:test) mot en database i minnet, ca. 3 sekunder
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/postgres npm test   # de samme testene mot PostgreSQL (eget skjema per test, slettes etterpå)
+TEST_DB=d1 npm test                                               # de samme testene mot Cloudflare D1 (lokalt via wrangler, ingen konto trengs)
 npm run lasttest # 200 medarbeidere migrerer 2000 brukere samtidig, ca. 1 minutt (se under)
 npm run e2e      # nettlesertester av brukerflyten (Playwright/Chromium), ca. 1 minutt (se under)
 npm run cf:dev   # Cloudflare: lokal Worker + D1 med wrangler
@@ -870,9 +871,11 @@ e2e/                      nettlesertester (Playwright): medarbeider, koordinator
 vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
 .githooks/pre-commit      kjører npm test før hver commit
-.github/workflows/        GitHub Actions: npm ci, npm test, npm audit og nettlesertester
+.github/workflows/        GitHub Actions: npm ci, npm test (SQLite, PostgreSQL og D1), npm audit og nettlesertester
 test/
-  helpers.js              starter appen mot en database i minnet (eller PostgreSQL med TEST_DATABASE_URL)
+  helpers.js              starter appen mot en database i minnet (PostgreSQL med TEST_DATABASE_URL, D1 med TEST_DB=d1)
+  d1-helper.js            ny, tom D1-database lokalt (wrangler getPlatformProxy) med migreringene kjørt
+  okt.test.js             innloggingsøkter: utløp, glidende fornyelse og opprydding
   postgres.test.js        PostgreSQL: oversetting av SQL, like migreringer og kolonner, store/små bokstaver
   api.test.js             hovedflyten: oppsett, kontoer, import, reservasjon, sjekkliste, logg, eksport, skjermer, sikkerhetshoder
   security.test.js        tilgang, CSRF, XSS, SQL-injeksjon, sesjoner, lekkasjer

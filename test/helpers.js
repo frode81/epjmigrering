@@ -1,4 +1,5 @@
 // Starter appen på en tilfeldig port, på samme måte som server/index.js (Node + HubCore + statiske filer).
+import { after } from 'node:test';
 import { serve } from '@hono/node-server';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/app.js';
@@ -33,9 +34,11 @@ export async function startApp(db, opts = {}) {
 /**
  * Ny, tom testdatabase. Standard er SQLite i minnet. Med TEST_DATABASE_URL (f.eks. postgres://postgres@127.0.0.1/postgres)
  * kjøres de samme testene mot PostgreSQL: hver database får sitt eget skjema, som slettes når den lukkes.
+ * Med TEST_DB=d1 kjøres de mot Cloudflare D1 (lokalt, via wrangler), se d1-helper.js.
  */
 let pgSeq = 0;
 export async function testDb() {
+  if (isD1()) return (await import('./d1-helper.js')).openTestD1(); // TEST_DB=d1: ekte D1 lokalt (Cloudflare-driften)
   const url = process.env.TEST_DATABASE_URL;
   if (!url) return openDb(':memory:');
   const schema = `t_${Date.now().toString(36)}_${process.pid}_${++pgSeq}`;
@@ -54,3 +57,6 @@ async function ryddGamleSkjema(db) {
   }
 }
 export const isPg = () => !!process.env.TEST_DATABASE_URL;
+export const isD1 = () => process.env.TEST_DB === 'd1';
+// Registreres når helpers.js lastes (øverst i testfila), så det gjelder hele fila, ikke bare én test.
+if (isD1()) after(async () => (await import('./d1-helper.js')).closeAllD1());

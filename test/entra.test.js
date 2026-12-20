@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { makeApp, startApp, testDb } from './helpers.js';
 import { parseLoginConfig, roleFromClaims } from '../server/entra.js';
+import { tokenHash } from '../server/auth.js';
 
 const TENANT = randomUUID(), CLIENT = randomUUID(), SECRET = 'hemmelig-klientnokkel';
 
@@ -153,11 +154,36 @@ describe('INNLOGGING=begge', () => {
     assert.equal(users.length, 1); assert.equal(users[0].role, 'medarbeider'); assert.equal(users[0].entra, true);
   });
 
-  test('eksisterende konto kobles via brukernavnet, og passordet slutter å virke', async () => {
-    const created = await admin('POST', '/api/users', { username: 'kari.nordmann', name: 'Kari N', role: 'medarbeider', password: 'gammeltpassord' });
+  test('Microsoft-økten fornyes ikke (varer ENTRA_OKT_TIMER), selv når den snart går ut', async () => {
+    const cl = client(srv.base);
+    assert.equal((await entraLogin(fx, cl, person({ oid: randomUUID(), preferred_username: 'kort.okt@kommune.no' }))).location, '/');
+    const h = tokenHash(cl.jar.get('epjmig_sid'));
+    const snart = Date.now() + 3600e3;
+    await db.run('UPDATE sessions SET expires_at = ? WHERE token = ?', [snart, h]);
+    const r = await cl('GET', '/api/state');
+    assert.equal(r.status, 200);
+    assert.equal(r.setCookie.length, 0, 'ingen ny cookie');
+    assert.equal((await db.get('SELECT expires_at FROM sessions WHERE token = ?', [h])).expires_at, snart);
+  });
+
+  test('konto med bare delen før @ som brukernavn kobles ikke (kan ikke overtas)', async () => {
+    const koord = await admin('POST', '/api/users', { username: 'ola', name: 'Ola Lokal', role: 'admin', password: 'olaspassord1' });
+    const cl = client(srv.base);
+    const r = await entraLogin(fx, cl, person({ oid: randomUUID(), name: 'Ola Fra Entra', preferred_username: 'ola@kommune.no', roles: ['Leser'] }));
+    assert.equal(r.location, '/');
+    const me = (await cl('GET', '/api/me')).data.user;
+    assert.notEqual(me.id, koord.data.user.id, 'egen, ny konto');
+    assert.equal(me.username, 'ola@kommune.no'); assert.equal(me.role, 'leser');
+    // den lokale kontoen er urørt: fortsatt koordinator, og passordet virker
+    const lokal = await client(srv.base)('POST', '/api/login', { username: 'ola', password: 'olaspassord1' });
+    assert.equal(lokal.status, 200); assert.equal(lokal.data.user.role, 'admin'); assert.equal(lokal.data.user.entra, false);
+  });
+
+  test('eksisterende konto kobles når brukernavnet er hele e-postadressen, og passordet slutter å virke', async () => {
+    const created = await admin('POST', '/api/users', { username: 'kari.nordmann@kommune.no', name: 'Kari N', role: 'medarbeider', password: 'gammeltpassord' });
     const id = created.data.user.id;
     const local = client(srv.base);
-    assert.equal((await local('POST', '/api/login', { username: 'kari.nordmann', password: 'gammeltpassord' })).status, 200);
+    assert.equal((await local('POST', '/api/login', { username: 'kari.nordmann@kommune.no', password: 'gammeltpassord' })).status, 200);
     const cl = client(srv.base);
     const r = await entraLogin(fx, cl, person({ oid: KARI, roles: ['Koordinator'] }));
     assert.equal(r.location, '/');
@@ -165,11 +191,11 @@ describe('INNLOGGING=begge', () => {
     assert.equal(me.id, id, 'samme konto (historikken følger med)');
     assert.equal(me.role, 'admin'); assert.equal(me.name, 'Kari Nordmann');
     assert.equal((await local('GET', '/api/me')).data.user, null, 'gamle økter er logget ut');
-    assert.equal((await client(srv.base)('POST', '/api/login', { username: 'kari.nordmann', password: 'gammeltpassord' })).status, 401);
+    assert.equal((await client(srv.base)('POST', '/api/login', { username: 'kari.nordmann@kommune.no', password: 'gammeltpassord' })).status, 401);
   });
 
   test('koordinatoren kan ikke sette passord, rolle eller innloggingslenke på en Microsoft-konto', async () => {
-    const u = (await admin('GET', '/api/users')).data.users.find((x) => x.username === 'kari.nordmann');
+    const u = (await admin('GET', '/api/users')).data.users.find((x) => x.username === 'kari.nordmann@kommune.no');
     assert.equal((await admin('PATCH', `/api/users/${u.id}`, { password: 'nyttpassord1' })).status, 409);
     assert.equal((await admin('PATCH', `/api/users/${u.id}`, { role: 'leser' })).status, 409);
     assert.equal((await admin('POST', `/api/users/${u.id}/login-link`, {})).status, 409);

@@ -372,12 +372,12 @@ export async function createApp(db, opts = {}) {
 
     /**
      * Første Microsoft-innlogging for en person. Finnes det en konto uten Microsoft-kobling med brukernavn lik personens
-     * UPN/e-post, eller lik delen før @ (kari.nordmann@kommune.no → kari.nordmann), kobles den, slik at historikken
-     * følger med. Passordet og innloggingslenkene til kontoen slutter da å virke. Ellers opprettes en ny konto.
+     * hele e-postadressen/UPN-en (kari.nordmann@kommune.no), kobles den, slik at historikken følger med. Passordet og
+     * innloggingslenkene til kontoen slutter da å virke. Ellers opprettes en ny konto. Bare hele adresser kobles: en
+     * konto som heter «kari» skal ikke kunne overtas av kari@… (eller av en annen med samme navn før @).
      */
     async function linkOrCreate(id, role, name) {
-      const local = id.upn.includes('@') ? id.upn.split('@')[0] : '';
-      for (const cand of [id.upn, id.email, local].filter((x, i, a) => x && a.indexOf(x) === i)) {
+      for (const cand of [id.upn, id.email].filter((x, i, a) => x && x.includes('@') && a.indexOf(x) === i)) {
         const u = await db.get('SELECT * FROM users WHERE username = ? AND entra_oid IS NULL', [cand]);
         if (!u) continue;
         const r = await db.run("UPDATE users SET entra_oid = ?, pw = '!entra', must_change = 0, role = ?, name = ? WHERE id = ? AND entra_oid IS NULL", [id.oid, role, name, u.id]);

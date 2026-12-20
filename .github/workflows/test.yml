@@ -45,6 +45,22 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # De samme testene mot Cloudflare D1 (ekte D1 lokalt via wrangler/workerd), som Cloudflare-driften bruker
+  d1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TEST_DB: d1
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -2,7 +2,7 @@
 import { BlockList, isIP } from 'node:net';
 import { bad } from './errors.js';
 
-export const normIp = (ip) => { ip = String(ip || '').trim().replace(/%.*$/, ''); const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip); return m ? m[1] : ip; };
+export const normIp = (ip) => { ip = String(ip || '').trim().split('%')[0]; const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip); return m ? m[1] : ip; };
 
 /** «192.168.2.0/24, 10.0.0.5» → ['192.168.2.0/24','10.0.0.5'] (kaster 400 ved ugyldig). */
 export function parseAllow(text) {

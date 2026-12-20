@@ -1,0 +1,123 @@
+name: OWASP ZAP
+
+# Angriper appen mens den kjører, slik en inntrenger ville gjort, med OWASP ZAP (gratis, åpen kildekode).
+# Appen startes her i jobben med en tom database og en testkoordinator, så skanningen rører aldri ekte data.
+#  1. Grunnskann av nettsiden: sikkerhetshoder, cookies, informasjonslekkasje (passiv).
+#  2. Aktivt angrep på API-et som innlogget koordinator: SQL-injeksjon, XSS, kommandoinjeksjon, stiangrep m.m.
+# Rapportene lastes opp som vedlegg til kjøringen (zap-rapporter), og et sammendrag vises på kjøringens side.
+# Jobben feiler bare hvis ZAP finner noe med risiko Middels eller Høy.
+#
+# Kjør for hånd under Actions → OWASP ZAP → Run workflow. Der kan du også oppgi adressen til en kjørende
+# installasjon (f.eks. demoen); den får da bare grunnskannet, som ikke endrer noe.
+
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      adresse:
+        description: 'Valgfritt: adresse til en kjørende installasjon som skal grunnskannes (f.eks. https://demo.example.no)'
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'public/**'
+      - '.github/workflows/zap.yml'
+      - 'scripts/zap-openapi.js'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:stable
+      ADRESSE: ${{ inputs.adresse }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Start appen med testdatabase
+        run: |
+          mkdir -p "$RUNNER_TEMP/zap" && chmod 777 "$RUNNER_TEMP/zap"
+          export DB_FILE="$RUNNER_TEMP/epj.sqlite" DATA_KEY="$(openssl rand -hex 32)"
+          PASSORD="Zap-$(openssl rand -hex 12)"
+          npm run -s create-admin -- zapskanner "ZAP-skanner" "$PASSORD"
+          nohup npm start > "$RUNNER_TEMP/zap/server.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://localhost:3000/ > /dev/null && break; sleep 1; done
+          SID=$(curl -fs -D - -o /dev/null -H 'content-type: application/json' \
+            -d "{\"username\":\"zapskanner\",\"password\":\"$PASSORD\"}" http://localhost:3000/api/login \
+            | sed -n 's/^[Ss]et-[Cc]ookie: \(epjmig_sid=[^;]*\).*/\1/p')
+          test -n "$SID"
+          echo "::add-mask::$SID"
+          # ZAP legger innloggingscookien på alle kall
+          {
+            echo 'replacer.full_list(0).description=innlogging'
+            echo 'replacer.full_list(0).enabled=true'
+            echo 'replacer.full_list(0).matchtype=REQ_HEADER'
+            echo 'replacer.full_list(0).matchstr=Cookie'
+            echo 'replacer.full_list(0).regex=false'
+            echo "replacer.full_list(0).replacement=$SID"
+            echo 'scanner.maxScanDurationInMins=25'
+          } > "$RUNNER_TEMP/zap/innlogget.prop"
+          node scripts/zap-openapi.js http://localhost:3000 "$RUNNER_TEMP/zap/openapi.json"
+          docker pull -q "$ZAP_IMAGE"
+
+      - name: Grunnskann av nettsiden
+        run: |
+          docker run --rm --network host -v "$RUNNER_TEMP/zap:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-baseline.py -t http://localhost:3000 -I -r grunnskann.html -w grunnskann.md -J grunnskann.json
+
+      - name: Aktivt angrep på API-et (innlogget)
+        run: |
+          docker run --rm --network host -v "$RUNNER_TEMP/zap:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-api-scan.py -t /zap/wrk/openapi.json -f openapi -I -r api.html -w api.md -J api.json \
+            -z "-configfile /zap/wrk/innlogget.prop"
+
+      - name: Grunnskann av ${{ inputs.adresse }}
+        if: inputs.adresse != ''
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/zap:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-baseline.py -t "$ADRESSE" -I -r ekstern.html -w ekstern.md -J ekstern.json
+
+      - name: Sammendrag
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/zap"
+          for f in grunnskann api ekstern; do
+            if [ -f "$f.md" ]; then { echo "## $f"; cat "$f.md"; echo; } >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          # riskcode 2 = Middels, 3 = Høy
+          # Kjent falsk alarm, vurdert 2026-12-20: SQL-injeksjon (40018) på PATCH /api/screens/:id. Ruten bruker bare
+          # ?-parametre og ser bort fra feltene ZAP endrer, men svaret skifter fordi skanneren samtidig endrer og roterer
+          # skjermen. Den regnes derfor ikke med her (den står fortsatt i rapporten).
+          KJENT='$p == "40018" and (.uri | test("/api/screens/[0-9]+$"))'
+          ALVORLIGE=0
+          for f in grunnskann.json api.json ekstern.json; do
+            if [ -f "$f" ]; then
+              ALVORLIGE=$((ALVORLIGE + $(jq "[.site[]?.alerts[] | select((.riskcode|tonumber) >= 2) | .pluginid as \$p | .instances[] | select(($KJENT) | not)] | length" "$f")))
+            fi
+          done
+          echo "Funn med risiko Middels eller Høy: $ALVORLIGE"
+          test "$ALVORLIGE" -eq 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-rapporter
+          path: |
+            ${{ runner.temp }}/zap/*.html
+            ${{ runner.temp }}/zap/*.json
+            ${{ runner.temp }}/zap/server.log
+          retention-days: 30

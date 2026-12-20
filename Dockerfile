@@ -11,6 +11,10 @@ COPY server ./server
 COPY migrations ./migrations
 COPY public ./public
 RUN mkdir -p /data /backup && chown node:node /data /backup
+# Settes av GitHub Actions ved publisering (f.eks. 1.2.0) og vises i oppstartsloggen.
+# Står sent i fila så en ny versjon ikke gjør npm ci-laget ugyldig.
+ARG APP_VERSION=lokal
+ENV APP_VERSION=$APP_VERSION
 USER node
 VOLUME ["/data"]
 EXPOSE 3000

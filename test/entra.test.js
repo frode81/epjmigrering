@@ -26,6 +26,7 @@ async function fakeEntra() {
       if (!c || f.get('client_id') !== CLIENT || f.get('client_secret') !== SECRET || f.get('redirect_uri') !== c.redirectUri) return send(400, { error: 'invalid_grant' });
       if (createHash('sha256').update(f.get('code_verifier') || '').digest('base64url') !== c.challenge) return send(400, { error: 'invalid_grant', error_description: 'PKCE' });
       codes.delete(f.get('code'));
+      if (fx.delay) await new Promise((r) => setTimeout(r, fx.delay)); // svartid hos Microsoft
       const claims = { tid: TENANT, nonce: c.nonce, ...c.claims };
       const jwt = await new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: fx.kid })
         .setIssuer(c.issuer ?? `${fx.base}/${TENANT}/v2.0`).setAudience(c.aud ?? CLIENT).setIssuedAt().setExpirationTime('1h')
@@ -184,6 +185,23 @@ describe('INNLOGGING=begge', () => {
     const r = await entraLogin(fx, client(srv.base), person({ oid: randomUUID(), preferred_username: 'uten.rolle@kommune.no', roles: [] }));
     assert.equal(r.location, '/?entra=ingen-rolle');
     assert.ok(!(await admin('GET', '/api/users')).data.users.some((u) => u.username === 'uten.rolle@kommune.no'));
+  });
+
+  test('mange uten rolle bak samme IP stenger ikke ute de som har rolle', async () => {
+    for (let i = 0; i < 12; i++) {
+      const r = await entraLogin(fx, client(srv.base), person({ oid: randomUUID(), preferred_username: `uten${i}@kommune.no`, roles: [] }));
+      assert.equal(r.location, '/?entra=ingen-rolle');
+    }
+    const r = await entraLogin(fx, client(srv.base), person({ oid: randomUUID(), preferred_username: 'med.rolle@kommune.no', roles: ['Medarbeider'] }));
+    assert.equal(r.location, '/');
+  });
+
+  test('mange samtidige Microsoft-innlogginger fra samme IP slipper alle inn', async () => {
+    fx.delay = 300; // mens token-endepunktet svarer, er alle forsøkene «underveis» samtidig
+    const res = await Promise.all(Array.from({ length: 25 }, (_, i) =>
+      entraLogin(fx, client(srv.base), person({ oid: randomUUID(), preferred_username: `samtidig${i}@kommune.no`, roles: ['Medarbeider'] }))));
+    fx.delay = 0;
+    assert.deepEqual(res.map((r) => r.location), res.map(() => '/'));
   });
 
   test('feil state, nonce, mottaker, utsteder eller nøkkel avvises', async () => {

@@ -258,8 +258,8 @@ test('HTTP-metoder og ukjente API-stier: ingen uventet tilgang', async () => {
   assert.ok([0, 400, 401, 404, 405].includes(trace.status));
 });
 
-test('rate limit på engangslenke og skjerm-token sperrer også gyldige forsøk etterpå', async () => {
+test('rate limit på skjerm-token: samme lenke sperres etter for mange feil', async () => {
   let last;
-  for (let i = 0; i < 15; i++) last = await raw('GET', '/api/screen/feil-token-' + i, null);
+  for (let i = 0; i < 15; i++) last = await raw('GET', '/api/screen/feil-token-som-er-lang-nok', null);
   assert.equal(last.status, 429);
 });

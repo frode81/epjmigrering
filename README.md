@@ -222,13 +222,15 @@ først åpner siden opprette koordinatoren. Du kan også opprette den fra server
 
 ## Docker
 
-Komplett oppskrift for en Linux-server med Docker og git. Alt kan kopieres rett inn.
+Komplett oppskrift for en Linux-server med Docker. Alt kan kopieres rett inn.
 
-**1. Hent koden**
+Appen ligger som ferdig image i GitHub Container Registry: `ghcr.io/frode81/epjmigrering`. Serveren trenger
+verken git eller koden, bare Docker og utgående tilgang til `ghcr.io`. Se [Versjoner og ferdig image](#versjoner-og-ferdig-image).
+
+**1. Lag en mappe til nøkkelen**
 
 ```bash
-git clone https://github.com/frode81/epjmigrering.git
-cd epjmigrering
+mkdir -p ~/epj-migrering && cd ~/epj-migrering
 ```
 
 **2. Lag krypteringsnøkkel (bare første gang)**
@@ -239,12 +241,12 @@ chmod 600 nokkel.txt
 ```
 
 - Ta en kopi av `nokkel.txt` et trygt sted, atskilt fra sikkerhetskopiene. Uten den kan ikke notatene leses.
-- `nokkel.txt` er i `.gitignore` og `.dockerignore`, så den havner verken i git eller i imaget.
+- Kjør alle kommandoene under fra denne mappa. (Bygger du selv fra koden, er `nokkel.txt` i `.gitignore` og `.dockerignore`, så den havner verken i git eller i imaget.)
 
-**3. Bygg og start**
+**3. Hent og start**
 
 ```bash
-docker build -t epj-migrering .
+docker pull ghcr.io/frode81/epjmigrering:1
 
 docker run -d --name epj-migrering --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
@@ -255,9 +257,10 @@ docker run -d --name epj-migrering --restart unless-stopped \
   -e TRUST_PROXY=1 \
   -e LOGIN_IP_MAX=1000 \
   -e DATA_KEY="$(cat nokkel.txt)" \
-  epj-migrering
+  ghcr.io/frode81/epjmigrering:1
 ```
 
+- `ghcr.io/frode81/epjmigrering:1`: siste versjon 1.x. Vil du låse til én bestemt versjon, bruk f.eks. `:1.0.0`. Se [Versjoner og ferdig image](#versjoner-og-ferdig-image).
 - `-v epj-data:/data`: SQLite-databasen ligger i Docker-volumet `epj-data`. Uten volum mister du alt når containeren fjernes.
 - `-v /srv/epj-backup:/backup` og `BACKUP_DIR=/backup`: automatisk sikkerhetskopi hver time til mappa `/srv/epj-backup` på serveren. Lag mappa først med `sudo mkdir -p /srv/epj-backup && sudo chown 1000:1000 /srv/epj-backup` (containeren kjører som bruker 1000). Fjern begge linjene for å slå det av. Se [Automatisk backup (Docker)](#automatisk-backup-docker).
 - `-p 127.0.0.1:3000:3000`: bare en proxy på samme maskin når appen. Sett en HTTPS-proxy (Caddy, nginx, Traefik …) foran, se [Driftssjekkliste](#driftssjekkliste).
@@ -286,20 +289,22 @@ docker exec -it epj-migrering node --disable-warning=ExperimentalWarning server/
 **Oppdatere til ny versjon**
 
 ```bash
-cd epjmigrering
-git pull
-docker build -t epj-migrering .
+cd ~/epj-migrering
+docker pull ghcr.io/frode81/epjmigrering:1
 docker stop epj-migrering && docker rm epj-migrering
 # kjør så docker run-kommandoen fra steg 3 på nytt (samme volum og samme nokkel.txt)
+docker logs epj-migrering | head -1   # viser versjonen, f.eks. «EPJ-migrering 1.1.0 kjører på …»
 ```
 
 - Data i volumet `epj-data` beholdes. Nye databasemigreringer kjøres automatisk ved oppstart.
 - Med automatisk backup tas en kopi hver gang containeren starter. Uten: ta en sikkerhetskopi først (Admin → Eksport og sikkerhetskopi, se [Backup og gjenoppretting](#backup-og-gjenoppretting)).
 - Rydd bort gamle images ved behov: `docker image prune`.
+- Gå tilbake til en tidligere versjon: bytt `:1` med versjonsnummeret, f.eks. `:1.0.0`, i `docker pull` og `docker run`.
+  Det går bare hvis den nye versjonen ikke har endret databasen; ellers gjenopprett sikkerhetskopien fra før oppdateringen.
 
 **Feil: «DATA_KEY passer ikke til databasen»** (containeren restarter hele tiden)
 
-- Volumet `epj-data` har en database fra før, kryptert med en annen nøkkel. Skjer typisk hvis `nokkel.txt` er laget på nytt, eller koden er klonet i en ny mappe.
+- Volumet `epj-data` har en database fra før, kryptert med en annen nøkkel. Skjer typisk hvis `nokkel.txt` er laget på nytt, eller kommandoene kjøres fra en annen mappe.
 - Har du den gamle nøkkelen: legg den i `nokkel.txt`, fjern containeren og kjør `docker run` fra steg 3 igjen.
 - Er det en ny installasjon uten data du trenger (**sletter alt i databasen**):
 
@@ -307,6 +312,49 @@ docker stop epj-migrering && docker rm epj-migrering
 docker rm -f epj-migrering
 docker volume rm epj-data
 # kjør så docker run-kommandoen fra steg 3 på nytt, og opprett koordinator (steg 5)
+```
+
+### Versjoner og ferdig image
+
+GitHub Actions bygger imaget (`.github/workflows/docker.yml`) og legger det i GitHub Container Registry. Imaget
+virker både på vanlige servere (amd64) og ARM (f.eks. Mac med Apple-brikke).
+
+| Merkelapp | Hva | Bruk |
+|---|---|---|
+| `:1.2.3` | Nøyaktig denne versjonen | Når dere vil styre hver oppgradering selv |
+| `:1.2`, `:1` | Siste 1.2.x / siste 1.x | Anbefalt i drift (`:1`): får rettinger, men ikke endringer som krever omlegging |
+| `:latest` | Siste versjon | Enkel testing |
+| `:main` | Siste kode på main, ikke en utgitt versjon | Bare til testing |
+
+**Lage ny versjon (utvikler):** Velg versjonsnummer etter [semver](https://semver.org/lang/no/): siste tall for rettinger,
+midterste for nye funksjoner, første når noe må gjøres annerledes ved oppgradering. Lag så en release på GitHub
+(Releases → Draft a new release → ny tag, f.eks. `v1.1.0`), eller fra terminalen:
+
+```bash
+git checkout main && git pull
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+Actions kjører testene, bygger og publiserer `1.1.0`, `1.1`, `1` og `latest` (tar 5–10 min, følg med under Actions).
+Hver push til main gir i tillegg `:main`. Pull requests bygges bare, for å sjekke at Dockerfile virker.
+
+**Bygge selv i stedet** (f.eks. med egne endringer, eller uten tilgang til `ghcr.io`):
+
+```bash
+git clone https://github.com/frode81/epjmigrering.git
+cd epjmigrering
+docker build -t epj-migrering .
+# bruk så epj-migrering i stedet for ghcr.io/frode81/epjmigrering:1 i docker run
+```
+
+**Uten internett på serveren:** hent imaget på en annen maskin og flytt det som fil:
+
+```bash
+docker pull --platform linux/amd64 ghcr.io/frode81/epjmigrering:1.1.0
+docker save ghcr.io/frode81/epjmigrering:1.1.0 | gzip > epj-migrering-1.1.0.tar.gz
+# kopier fila til serveren, og der:
+docker load < epj-migrering-1.1.0.tar.gz
 ```
 
 ## PostgreSQL og Azure
@@ -323,7 +371,7 @@ docker run -d --name epj-migrering -p 3000:3000 \
   -e DATABASE_URL='postgres://epj:PASSORD@server.postgres.database.azure.com:5432/epj?sslmode=verify-full' \
   -e DATA_KEY_FILE=/run/secrets/data_key -v "$PWD/nokkel.txt:/run/secrets/data_key:ro" \
   -e COOKIE_SECURE=1 -e TRUST_PROXY=1 -e LOGIN_IP_MAX=1000 \
-  epj-migrering
+  ghcr.io/frode81/epjmigrering:1
 ```
 
 - **Tabellene lages automatisk** ved første oppstart (`migrations/postgres/`), og nye migreringer kjøres ved oppdatering.
@@ -799,7 +847,7 @@ Slås på ved å sette `BACKUP_DIR` (se [Docker](#docker), steg 3). Av som stand
 ls -l /srv/epj-backup                     # finn kopien du vil tilbake til (UTC-tid i navnet)
 docker stop epj-migrering
 FIL=epj-backup-20261215-200000.sqlite      # bytt med kopien du valgte
-docker run --rm -v epj-data:/data -v /srv/epj-backup:/backup:ro --entrypoint node epj-migrering -e "
+docker run --rm -v epj-data:/data -v /srv/epj-backup:/backup:ro --entrypoint node ghcr.io/frode81/epjmigrering:1 -e "
   const fs = require('fs'), d = '/data/epj-migrering.sqlite';
   for (const x of ['', '-wal']) if (fs.existsSync(d + x)) fs.renameSync(d + x, d + '.erstattet' + x);
   fs.rmSync(d + '-shm', { force: true });

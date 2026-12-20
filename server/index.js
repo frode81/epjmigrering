@@ -43,7 +43,7 @@ try {
 } catch (e) { console.error('Kan ikke starte: ' + e.message); process.exit(1); }
 
 server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, () => {
-  console.log(`EPJ-migrering kjører på http://localhost:${PORT}  (database: ${dbNavn})`);
+  console.log(`EPJ-migrering${process.env.APP_VERSION ? ' ' + process.env.APP_VERSION : ''} kjører på http://localhost:${PORT}  (database: ${dbNavn})`);
   if (process.env.ALLOW_IPS) console.log(`IP-begrensning aktiv: ${process.env.ALLOW_IPS}`);
 });
 

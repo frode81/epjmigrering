@@ -195,6 +195,26 @@ resource appInnstillinger 'Microsoft.Web/sites/config@2024-04-01' = {
   ]
 }
 
+// Containerens utskrift (f.eks. «Kan ikke starte: …») vises under Monitoring → Log stream.
+resource appLogger 'Microsoft.Web/sites/config@2024-04-01' = {
+  parent: app
+  name: 'logs'
+  properties: {
+    applicationLogs: {
+      fileSystem: {
+        level: 'Information'
+      }
+    }
+    httpLogs: {
+      fileSystem: {
+        enabled: true
+        retentionInDays: 7
+        retentionInMb: 35
+      }
+    }
+  }
+}
+
 @description('Adressen til appen. Åpne den og opprett første koordinator med en gang.')
 output appAdresse string = 'https://${app.properties.defaultHostName}'
 

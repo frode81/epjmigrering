@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.50.24.23643",
-      "templateHash": "5690480162637208253"
+      "templateHash": "841358956993614658"
     },
     "description": "EPJ-migrering: App Service (Linux) med Docker-imaget fra ghcr.io og PostgreSQL Flexible Server."
   },
@@ -243,6 +243,28 @@
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerNavn'), variables('dbNavn'))]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('dbServerNavn'))]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', variables('dbServerNavn'), 'AllowAllAzureServicesAndResourcesWithinAzureIps')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Web/sites/config",
+      "apiVersion": "2024-04-01",
+      "name": "[format('{0}/{1}', variables('navnRot'), 'logs')]",
+      "properties": {
+        "applicationLogs": {
+          "fileSystem": {
+            "level": "Information"
+          }
+        },
+        "httpLogs": {
+          "fileSystem": {
+            "enabled": true,
+            "retentionInDays": 7,
+            "retentionInMb": 35
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('navnRot'))]"
       ]
     }
   ],

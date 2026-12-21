@@ -2253,7 +2253,7 @@ const AZURE_DEPLOY = 'https://portal.azure.com/#create/Microsoft.Template/uri/ht
 const REPO = 'https://github.com/frode81/epjmigrering';
 function omCard(){
   const ext = (href, t) => `<a class="om-lnk" href="${href}" target="_blank" rel="noopener noreferrer">${t} ↗</a>`;
-  const opt = (tag, enklest, t, tekst, handling, meta) => `<div class="card pad om-opt"><span class="om-tag${enklest?' on':''}">${tag}</span><h3>${t}</h3><p>${tekst}</p><div class="om-opt-act">${handling}</div><span class="om-meta">${meta}</span></div>`;
+  const opt = (tag, enklest, t, tekst, handling, meta, ikt) => `<div class="card pad om-opt"><span class="om-tag${enklest?' on':''}">${tag}</span><h3>${t}</h3>${ikt?`<span class="om-ikt">${ICN.shield} Settes opp av kommunens IKT</span>`:''}<p>${tekst}</p><div class="om-opt-act">${handling}</div><span class="om-meta">${meta}</span></div>`;
   const item = (ic, t, tekst) => `<li><span class="om-i" aria-hidden="true">${ic}</span><span><b>${t}</b>${tekst}</span></li>`;
   const funksjoner = [
     [IC.upload,'Importer listen','Last opp en Excel-liste med gamle EPJ-ID-er og avdeling. Appen fordeler dem i en kø.'],
@@ -2274,12 +2274,12 @@ function omCard(){
   return `<div class="om">
     <div class="card pad om-hero">
       <h2>Vil dere bruke appen selv?</h2>
-      <p class="om-lead">EPJ-migrering er gratis og åpen kildekode. Velg det som passer dere. De fleste er i gang på under en halvtime.</p>
+      <p class="om-lead">EPJ-migrering er gratis og åpen kildekode. Selve oppsettet gjøres av kommunens IKT. Vis dem denne siden, så velger dere sammen det som passer.</p>
     </div>
     <div class="om-opts">
-      ${opt('Enklest', true, 'Azure med ett klikk', 'Appen, databasen og sikkerhetskopi lages i deres eget Azure-abonnement. Ingen server å drifte.',
-        `<a class="om-az" href="${AZURE_DEPLOY}" target="_blank" rel="noopener noreferrer"><span class="om-az-logo" aria-hidden="true">A</span>Sett opp i Azure</a>`, 'Ca. 300 kr i måneden · ti minutter')}
-      ${opt('Egen server', false, 'Docker', 'Kjør appen på en server i kommunen, med én datafil og automatisk sikkerhetskopi.', ext(`${REPO}#docker`, 'Slik gjør dere det'), 'Gratis · krever litt IT')}
+      ${opt('Enklest', true, 'Azure med ett klikk', 'IKT logger inn i kommunens Azure, og appen, databasen og sikkerhetskopi lages der. Ingen server å drifte.',
+        `<a class="om-az" href="${AZURE_DEPLOY}" target="_blank" rel="noopener noreferrer"><span class="om-az-logo" aria-hidden="true">A</span>Sett opp i Azure</a>`, 'Ca. 300 kr i måneden · ti minutter for IKT', true)}
+      ${opt('Egen server', false, 'Docker', 'IKT kjører appen på en server i kommunen, med én datafil og automatisk sikkerhetskopi.', ext(`${REPO}#docker`, 'Veiledning for IKT'), 'Gratis · krever en server', true)}
       ${opt('Les mer', false, 'Veiledningen', 'Alt om oppsett, roller, Microsoft-innlogging, sikkerhet og sikkerhetskopi.', ext(`${REPO}#readme`, 'Åpne på GitHub'), 'Til dere og IKT')}
     </div>
     <div class="card pad">

@@ -443,7 +443,7 @@ Databasen tar bare imot tilkoblinger fra Azure-tjenester (brannmurregelen «Allo
 For å låse til en versjon: *Deployment Center* → endre merkelappen, f.eks. til `1.0.1`.
 
 > **Ikke kjør malen på nytt** mot samme ressursgruppe for å oppdatere. Da lages en ny `DATA_KEY` og et nytt
-> databasepassord, og appen starter ikke (de gamle notatene kan ikke leses med ny nøkkel). Skulle det skje: legg den
+> databasepassord (med mindre dere fyller inn de samme frøene), og appen starter ikke (de gamle notatene kan ikke leses med ny nøkkel). Skulle det skje: legg den
 > gamle `DATA_KEY` tilbake under *Environment variables*.
 
 **Feilen «The value of the 'Version' should be in: []»** betyr at Azure ikke tilbyr PostgreSQL i den valgte regionen

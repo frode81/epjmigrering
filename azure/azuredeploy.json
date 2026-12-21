@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.50.24.23643",
-      "templateHash": "841358956993614658"
+      "templateHash": "12850777571924537642"
     },
     "description": "EPJ-migrering: App Service (Linux) med Docker-imaget fra ghcr.io og PostgreSQL Flexible Server."
   },
@@ -113,23 +113,25 @@
         "description": "Innloggingsmåte når Microsoft er satt opp: begge (Microsoft og passord) eller entra (bare Microsoft)."
       }
     },
-    "dataKey": {
+    "hemmeligFro": {
       "type": "securestring",
-      "defaultValue": "[replace(format('{0}{1}', newGuid(), newGuid()), '-', '')]",
+      "defaultValue": "[newGuid()]",
       "metadata": {
-        "description": "Nøkkelen som krypterer notater i databasen (64 hex-tegn). Lages automatisk. Ta vare på den: uten den kan ikke notatene leses etter en gjenoppretting."
+        "description": "Lages automatisk. La stå."
       }
     },
-    "databasePassord": {
-      "type": "securestring",
-      "defaultValue": "[format('Ep{0}', newGuid())]",
+    "fro": {
+      "type": "string",
+      "defaultValue": "[newGuid()]",
       "metadata": {
-        "description": "Passord til databasens administrator. Lages automatisk og ligger i appens innstillinger (DATABASE_URL)."
+        "description": "Lages automatisk. La stå."
       }
     }
   },
   "variables": {
     "navnRot": "[toLower(parameters('appNavn'))]",
+    "dataKey": "[replace(format('{0}{1}', guid(parameters('hemmeligFro'), parameters('fro'), 'data-key-1'), guid(parameters('hemmeligFro'), parameters('fro'), 'data-key-2')), '-', '')]",
+    "databasePassord": "[format('Ep-{0}', guid(parameters('hemmeligFro'), parameters('fro'), 'database'))]",
     "dbServerNavn": "[take(format('{0}-db-{1}', variables('navnRot'), uniqueString(resourceGroup().id)), 63)]",
     "dbAdmin": "epjadmin",
     "dbNavn": "epj",
@@ -150,7 +152,7 @@
       "properties": {
         "version": "16",
         "administratorLogin": "[variables('dbAdmin')]",
-        "administratorLoginPassword": "[parameters('databasePassord')]",
+        "administratorLoginPassword": "[variables('databasePassord')]",
         "storage": {
           "storageSizeGB": 32,
           "autoGrow": "Enabled"
@@ -237,7 +239,7 @@
       "type": "Microsoft.Web/sites/config",
       "apiVersion": "2024-04-01",
       "name": "[format('{0}/{1}', variables('navnRot'), 'appsettings')]",
-      "properties": "[union(createObject('WEBSITES_PORT', '3000', 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', 'false', 'DOCKER_REGISTRY_SERVER_URL', 'https://ghcr.io', 'DATABASE_URL', format('postgres://{0}:{1}@{2}:5432/{3}?sslmode=verify-full', variables('dbAdmin'), uriComponent(parameters('databasePassord')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('dbServerNavn')), '2024-08-01').fullyQualifiedDomainName, variables('dbNavn')), 'DATA_KEY', parameters('dataKey'), 'COOKIE_SECURE', '1', 'TRUST_PROXY', '1', 'LOGIN_IP_MAX', string(parameters('loginIpMax')), 'PUBLIC_URL', format('https://{0}', reference(resourceId('Microsoft.Web/sites', variables('navnRot')), '2024-04-01').defaultHostName), 'TZ', 'Europe/Oslo'), variables('entraInnstillinger'))]",
+      "properties": "[union(createObject('WEBSITES_PORT', '3000', 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', 'false', 'DOCKER_REGISTRY_SERVER_URL', 'https://ghcr.io', 'DATABASE_URL', format('postgres://{0}:{1}@{2}:5432/{3}?sslmode=verify-full', variables('dbAdmin'), uriComponent(variables('databasePassord')), reference(resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('dbServerNavn')), '2024-08-01').fullyQualifiedDomainName, variables('dbNavn')), 'DATA_KEY', variables('dataKey'), 'COOKIE_SECURE', '1', 'TRUST_PROXY', '1', 'LOGIN_IP_MAX', string(parameters('loginIpMax')), 'PUBLIC_URL', format('https://{0}', reference(resourceId('Microsoft.Web/sites', variables('navnRot')), '2024-04-01').defaultHostName), 'TZ', 'Europe/Oslo'), variables('entraInnstillinger'))]",
       "dependsOn": [
         "[resourceId('Microsoft.Web/sites', variables('navnRot'))]",
         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/databases', variables('dbServerNavn'), variables('dbNavn'))]",

@@ -60,15 +60,19 @@ param entraClientSecret string = ''
 ])
 param innlogging string = 'begge'
 
-@description('Nøkkelen som krypterer notater i databasen (64 hex-tegn). Lages automatisk. Ta vare på den: uten den kan ikke notatene leses etter en gjenoppretting.')
+// Tilfeldige frø til DATA_KEY og databasepassordet. Selve verdiene lages med guid() nedenfor, så de alltid har
+// riktig form (64 hex-tegn) uansett hvordan portalen fyller inn standardverdiene. Ikke endre disse i skjemaet.
+@description('Lages automatisk. La stå.')
 @secure()
-param dataKey string = replace('${newGuid()}${newGuid()}', '-', '')
+param hemmeligFro string = newGuid()
 
-@description('Passord til databasens administrator. Lages automatisk og ligger i appens innstillinger (DATABASE_URL).')
-@secure()
-param databasePassord string = 'Ep${newGuid()}'
+@description('Lages automatisk. La stå.')
+param fro string = newGuid()
 
 var navnRot = toLower(appNavn)
+// DATA_KEY: 32 byte som 64 hex-tegn
+var dataKey = replace('${guid(hemmeligFro, fro, 'data-key-1')}${guid(hemmeligFro, fro, 'data-key-2')}', '-', '')
+var databasePassord = 'Ep-${guid(hemmeligFro, fro, 'database')}'
 var dbServerNavn = take('${navnRot}-db-${uniqueString(resourceGroup().id)}', 63)
 var dbAdmin = 'epjadmin'
 var dbNavn = 'epj'
@@ -85,6 +89,7 @@ resource db 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   properties: {
     version: '16'
     administratorLogin: dbAdmin
+    #disable-next-line use-secure-value-for-secure-inputs // laget fra det hemmelige frøet over
     administratorLoginPassword: databasePassord
     storage: {
       storageSizeGB: 32

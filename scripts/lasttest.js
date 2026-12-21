@@ -27,7 +27,7 @@ const N = Number(a.medarbeidere), M = Number(a.brukere);
 
 const dir = mkdtempSync(join(tmpdir(), 'epj-last-'));
 const file = join(dir, 'last.sqlite');
-const port = 20000 + Math.floor(Math.random() * 20000);
+const port = 20000 + Math.floor(Math.random() * 20000); // NOSONAR: bare en tilfeldig port
 const srv = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../server/index.js', import.meta.url))], {
   env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DB_FILE: file, LOGIN_IP_MAX: a['ip-max'], DATA_KEY: '', DATA_KEY_FILE: '' },
   stdio: ['ignore', 'ignore', 'inherit'],
@@ -89,7 +89,7 @@ let liveMeldinger = 0;
 const ctrl = new AbortController();
 await Promise.all(cookies.filter(Boolean).map(async (ck) => {
   const r = await fetch(t.base + '/api/events', { headers: { cookie: ck }, signal: ctrl.signal });
-  (async () => { try { for await (const chunk of r.body) liveMeldinger += (String(Buffer.from(chunk)).match(/^data:/gm) || []).length; } catch {} })();
+  void (async () => { try { for await (const chunk of r.body) liveMeldinger += (String(Buffer.from(chunk)).match(/^data:/gm) || []).length; } catch {} })();
 }));
 
 // ---- 3: migrering til køen er tom ----

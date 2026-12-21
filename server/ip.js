@@ -42,7 +42,7 @@ export function parseTrustProxy(v) {
   if (!s || s === '0' || s === 'false') return null;
   if (s === 'true') return true;
   if (/^\d+$/.test(s)) return Number(s);
-  const kw = { loopback: ['127.0.0.0/8', '::1/128'], linklocal: ['169.254.0.0/16', 'fe80::/10'], uniquelocal: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'] };
+  const kw = { loopback: ['127.0.0.0/8', '::1/128'], linklocal: ['169.254.0.0/16', 'fe80::/10'], uniquelocal: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'] }; // NOSONAR: faste nett er nettopp det som skal kjennes igjen
   return parseAllow(s.split(/[\s,;]+/).filter(Boolean).flatMap((p) => kw[p] || [p]).join(','));
 }
 

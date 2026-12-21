@@ -1,0 +1,17 @@
+# Dependabot foreslår oppdateringer som egne PR-er. De låste Docker-actions (commit-SHA) holdes da oppdatert.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ['*']

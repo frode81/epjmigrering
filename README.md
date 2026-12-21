@@ -446,6 +446,11 @@ For å låse til en versjon: *Deployment Center* → endre merkelappen, f.eks. t
 > databasepassord, og appen starter ikke (de gamle notatene kan ikke leses med ny nøkkel). Skulle det skje: legg den
 > gamle `DATA_KEY` tilbake under *Environment variables*.
 
+**Feilen «The value of the 'Version' should be in: []»** betyr at Azure ikke tilbyr PostgreSQL i den valgte regionen
+for abonnementet deres (gjelder ofte nye abonnementer og Norway East). Slett ressursgruppen og prøv igjen med en annen
+**Database Region**, f.eks. `swedencentral` eller `northeurope` (begge i EU). Appen kan fortsatt stå i Norway East.
+Vil dere ha databasen i Norge, kan dere be om tilgang under *Help + support → Quotas* i portalen.
+
 **Teste malen uten å røre noe:** lag en egen ressursgruppe, f.eks. `epj-test`, trykk knappen og velg den. Prøv appen,
 og slett ressursgruppen etterpå (*Resource groups → epj-test → Delete resource group*). Da stopper også kostnadene.
 Med Azure CLI kan dere se hva som blir laget før noe opprettes:

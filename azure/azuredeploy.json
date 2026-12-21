@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.50.24.23643",
-      "templateHash": "46935331513059108"
+      "templateHash": "5690480162637208253"
     },
     "description": "EPJ-migrering: App Service (Linux) med Docker-imaget fra ghcr.io og PostgreSQL Flexible Server."
   },
@@ -24,6 +24,13 @@
       "defaultValue": "[resourceGroup().location]",
       "metadata": {
         "description": "Region. Norway East anbefales for norske data."
+      }
+    },
+    "databaseRegion": {
+      "type": "string",
+      "defaultValue": "[parameters('region')]",
+      "metadata": {
+        "description": "Region for databasen. Som regel samme som over. Får dere feilen «The value of the Version should be in: []», tilbyr ikke Azure PostgreSQL i den regionen for abonnementet deres: velg f.eks. swedencentral eller northeurope her."
       }
     },
     "imageTag": {
@@ -135,7 +142,7 @@
       "type": "Microsoft.DBforPostgreSQL/flexibleServers",
       "apiVersion": "2024-08-01",
       "name": "[variables('dbServerNavn')]",
-      "location": "[parameters('region')]",
+      "location": "[parameters('databaseRegion')]",
       "sku": {
         "name": "[parameters('databaseStorrelse')]",
         "tier": "[if(startsWith(parameters('databaseStorrelse'), 'Standard_B'), 'Burstable', 'GeneralPurpose')]"

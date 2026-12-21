@@ -12,6 +12,9 @@ param appNavn string = 'epj-migrering-${uniqueString(resourceGroup().id)}'
 @description('Region. Norway East anbefales for norske data.')
 param region string = resourceGroup().location
 
+@description('Region for databasen. Som regel samme som over. Får dere feilen «The value of the Version should be in: []», tilbyr ikke Azure PostgreSQL i den regionen for abonnementet deres: velg f.eks. swedencentral eller northeurope her.')
+param databaseRegion string = region
+
 @description('Versjon av appen (merkelapp på ghcr.io/frode81/epjmigrering). «1» gir siste 1.x med rettinger.')
 param imageTag string = '1'
 
@@ -74,7 +77,7 @@ var planTier = startsWith(appPlan, 'B') ? 'Basic' : 'PremiumV3'
 
 resource db 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   name: dbServerNavn
-  location: region
+  location: databaseRegion
   sku: {
     name: databaseStorrelse
     tier: startsWith(databaseStorrelse, 'Standard_B') ? 'Burstable' : 'GeneralPurpose'

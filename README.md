@@ -5,11 +5,13 @@ Excel-liste med gamle EPJ-ID-er og avdeling. Medarbeiderne henter én og én bru
 mobil), huker av sjekklisten og markerer **Ferdig** eller **Avvik**. En live oversikt viser
 fremdrift, også på storskjerm uten innlogging.
 
-Appen har egen innlogging (eller Microsoft Entra ID) og kjører med samme kode på tre måter:
+Appen har egen innlogging (eller Microsoft Entra ID). Vi anbefaler ett av to oppsett for drift:
 
-- **Docker / Node.js** med en SQLite-fil. Anbefalt for drift i kommunen.
-- **Docker / Node.js** med **PostgreSQL**, f.eks. i Azure, ved å sette `DATABASE_URL`.
-- **Cloudflare Workers** med **D1**-database og en Durable Object for live-oppdateringer.
+- **Docker / Node.js med en SQLite-fil.** Anbefalt for drift i kommunen. Se [Docker](#docker).
+- **Docker / Node.js med PostgreSQL**, f.eks. i Azure, ved å sette `DATABASE_URL`. Se [PostgreSQL og Azure](#postgresql-og-azure).
+
+Samme kode kan også kjøre på Cloudflare Workers. Det brukes til demo og er ikke anbefalt for drift
+(se [Cloudflare Workers og D1](#cloudflare-workers-og-d1)).
 
 **Innhold:** [Om verktøyet](#om-verktøyet) · [Kom i gang](#kom-i-gang) · [Docker](#docker) ·
 [PostgreSQL og Azure](#postgresql-og-azure) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) ·
@@ -415,6 +417,8 @@ docker run -d --name epj-migrering -p 3000:3000 \
 4. Åpne adressen og opprett koordinator med en gang. Lagre `DATA_KEY` trygt, atskilt fra databasen.
 
 ## Cloudflare Workers og D1
+
+> Brukes til demo. For drift i kommunen anbefaler vi [Docker](#docker) med SQLite eller [PostgreSQL](#postgresql-og-azure).
 
 Samme app kjører på Workers. Forskjellene er bare *hvor* databasen, live-forbindelsene og de statiske filene ligger:
 

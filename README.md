@@ -9,6 +9,7 @@ Appen har egen innlogging (eller Microsoft Entra ID). Vi anbefaler ett av to opp
 
 - **Docker / Node.js med en SQLite-fil.** Anbefalt for drift i kommunen. Se [Docker](#docker).
 - **Docker / Node.js med PostgreSQL**, f.eks. i Azure, ved å sette `DATABASE_URL`. Se [PostgreSQL og Azure](#postgresql-og-azure).
+  I Azure kan alt settes opp med ett klikk: [Deploy to Azure](#ett-klikk-i-azure-deploy-to-azure).
 
 Samme kode kan også kjøre på Cloudflare Workers. Det brukes til demo og er ikke anbefalt for drift
 (se [Cloudflare Workers og D1](#cloudflare-workers-og-d1)).
@@ -407,7 +408,59 @@ docker run -d --name epj-migrering -p 3000:3000 \
   (7–35 dager). «Last ned sikkerhetskopi» i appen gir en `.sql`-fil, se [Backup og gjenoppretting](#backup-og-gjenoppretting).
 - **Antall tilkoblinger:** `PG_POOL_MAX` (standard 10) er nok for vanlig bruk. Den minste Azure-serveren (Burstable B1ms) tillater rundt 50.
 
-**Oppsett i Azure (kort):**
+### Ett klikk i Azure («Deploy to Azure»)
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Ffrode81%2Fepjmigrering%2Fmain%2Fazure%2Fazuredeploy.json)
+
+Knappen åpner Azure-portalen med et skjema. Velg abonnement, ressursgruppe (lag gjerne en ny, f.eks. `epj-migrering`)
+og region (**Norway East**), og trykk **Review + create**. Etter 5–10 minutter er dette laget:
+
+| Ressurs | Hva | Ca. pris |
+|---|---|---|
+| App Service-plan (Linux, B1) og nettapp | Kjører `ghcr.io/frode81/epjmigrering:1` som én instans, bare HTTPS | ca. 13 USD/mnd |
+| Azure Database for PostgreSQL – Flexible Server (Burstable B1ms, 32 GB, PostgreSQL 16) | Databasen `epj`, backup med gjenoppretting til et tidspunkt (14 dager) | ca. 15–20 USD/mnd |
+
+Sjekk prisen for deres avtale i [priskalkulatoren](https://azure.microsoft.com/pricing/calculator/). Alt ligger i
+ressursgruppen, så **sletter dere ressursgruppen, er alt borte** (også databasen og backupen).
+
+**Dette settes opp automatisk:** `DATABASE_URL` (med `sslmode=verify-full`), en tilfeldig `DATA_KEY` og et tilfeldig
+databasepassord, `COOKIE_SECURE=1`, `TRUST_PROXY=1`, `LOGIN_IP_MAX=1000`, `PUBLIC_URL` og `TZ=Europe/Oslo`.
+Databasen tar bare imot tilkoblinger fra Azure-tjenester (brannmurregelen «Allow Azure services»).
+
+**Etterpå:**
+
+1. Åpne adressen under **Outputs** i utrullingen (`appAdresse`, `https://<navn>.azurewebsites.net`). Første oppstart
+   tar et par minutter mens imaget hentes. Opprett første koordinator **med en gang**.
+2. **Ta vare på `DATA_KEY`:** nettappen → *Settings → Environment variables*. Kopier verdien til et trygt sted,
+   atskilt fra databasen. Uten den kan ikke notatene leses etter en gjenoppretting til en ny app.
+3. **Microsoft-innlogging (valgfritt):** feltene for Entra kan stå tomme ved første utrulling. Registrer så appen i
+   Entra ID (se [Oppsett i Entra ID](#oppsett-i-entra-id-kommunens-it)) med redirect-URI-en fra **Outputs**
+   (`entraRedirectUri`), og legg til `INNLOGGING`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` og `ENTRA_CLIENT_SECRET`
+   under *Environment variables*. Appen starter på nytt av seg selv.
+4. **Egen adresse (valgfritt):** nettappen → *Custom domains*. Endre da `PUBLIC_URL` og redirect-URI-en i Entra til samme adresse.
+
+**Oppdatering:** med merkelappen `1` henter App Service ny 1.x-versjon når appen startes på nytt (*Overview → Restart*).
+For å låse til en versjon: *Deployment Center* → endre merkelappen, f.eks. til `1.0.1`.
+
+> **Ikke kjør malen på nytt** mot samme ressursgruppe for å oppdatere. Da lages en ny `DATA_KEY` og et nytt
+> databasepassord, og appen starter ikke (de gamle notatene kan ikke leses med ny nøkkel). Skulle det skje: legg den
+> gamle `DATA_KEY` tilbake under *Environment variables*.
+
+**Teste malen uten å røre noe:** lag en egen ressursgruppe, f.eks. `epj-test`, trykk knappen og velg den. Prøv appen,
+og slett ressursgruppen etterpå (*Resource groups → epj-test → Delete resource group*). Da stopper også kostnadene.
+Med Azure CLI kan dere se hva som blir laget før noe opprettes:
+
+```bash
+az group create -n epj-test -l norwayeast
+az deployment group what-if -g epj-test --template-file azure/main.bicep
+az deployment group create -g epj-test --template-file azure/main.bicep   # selve utrullingen
+az group delete -n epj-test                                                 # rydd opp
+```
+
+Malen ligger i `azure/main.bicep`. `azure/azuredeploy.json` er bygget fra den (knappen bruker JSON-fila) og bygges på
+nytt med `az bicep build -f azure/main.bicep --outfile azure/azuredeploy.json` etter endringer.
+
+### Oppsett for hånd
 
 1. Opprett **Azure Database for PostgreSQL – Flexible Server** (f.eks. Burstable B1ms, PostgreSQL 16, region Norway East)
    og en database `epj`. Velg privat tilgang (VNet) hvis mulig, ellers brannmurregel for Azure-tjenester.
@@ -962,8 +1015,9 @@ scripts/zap-openapi.js    API-oversikt som OWASP ZAP-skanningen angriper
 e2e/                      nettlesertester (Playwright): medarbeider, koordinator, samtidig (mange nettlesere), lib.js
 vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
+azure/main.bicep          «Deploy to Azure»: App Service + PostgreSQL (azuredeploy.json er bygget fra den)
 .githooks/pre-commit      kjører npm test før hver commit
-.github/workflows/        GitHub Actions: npm ci, npm test (SQLite, PostgreSQL og D1), npm audit, nettlesertester, Docker-image, CodeQL og OWASP ZAP
+.github/workflows/        GitHub Actions: npm ci, npm test (SQLite, PostgreSQL og D1), npm audit, nettlesertester, Docker-image, Azure-mal, CodeQL og OWASP ZAP
 test/
   helpers.js              starter appen mot en database i minnet (PostgreSQL med TEST_DATABASE_URL, D1 med TEST_DB=d1)
   d1-helper.js            ny, tom D1-database lokalt (wrangler getPlatformProxy) med migreringene kjørt
@@ -973,6 +1027,7 @@ test/
   security.test.js        tilgang, CSRF, XSS, SQL-injeksjon, sesjoner, lekkasjer
   entra.test.js           Microsoft-innlogging mot en falsk Entra ID: innstillinger, roller, kobling av kontoer, falske tokens
   hardening.test.js       reservasjonsregler, to-person-regelen, innloggingsbegrensning per brukernavn og IP
+  ip.test.js              klient-IP bak proxy, også X-Forwarded-For med port (Azure App Service)
   delt-ip.test.js         mange bak samme IP (NAT): gamle skjermlenker og brukte innloggingslenker stenger ikke andre ute
   concurrency.test.js     samtidige reservasjoner, lagringer og importer, mellomrom i brukernavn
   migrations.test.js      databasemigreringene

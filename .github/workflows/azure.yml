@@ -1,0 +1,33 @@
+name: Azure-mal
+
+# Sjekker at azure/main.bicep er gyldig, og at azure/azuredeploy.json (som «Deploy to Azure»-knappen bruker)
+# er bygget fra den nyeste versjonen.
+
+on:
+  push:
+    branches: [main]
+    paths: ['azure/**', '.github/workflows/azure.yml']
+  pull_request:
+    paths: ['azure/**', '.github/workflows/azure.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bicep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Installer Bicep
+        run: az bicep install --version v0.50.24 && az bicep version   # samme versjon som azuredeploy.json er bygget med
+      - name: Lint
+        run: az bicep lint -f azure/main.bicep
+      - name: azuredeploy.json er oppdatert
+        run: |
+          az bicep build -f azure/main.bicep --outfile /tmp/azuredeploy.json
+          # Byggeversjonen står i metadata og kan variere; sammenlign resten
+          jq 'del(.metadata._generator)' /tmp/azuredeploy.json > /tmp/ny.json
+          jq 'del(.metadata._generator)' azure/azuredeploy.json > /tmp/gammel.json
+          diff -u /tmp/gammel.json /tmp/ny.json || { echo "::error::Kjør az bicep build -f azure/main.bicep --outfile azure/azuredeploy.json og commit resultatet"; exit 1; }

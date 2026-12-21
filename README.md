@@ -601,8 +601,9 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   hvor mange ansatte som har deltatt, arbeidsdager og tidsbruk (snitt, median og samlet), med grafer for fremdrift, behandlet per dag og tid per
   avdeling, og antall «Ikke aktuelt» per sjekkpunkt (vises når noe er markert). Rapporten viser bevisst ikke tall per medarbeider, bare hvor mange som har deltatt.
   Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
-- **Om appen:** **Admin → Om appen** viser kort hvordan appen er bygget, hvem som har utviklet den, lenke til kildekoden, lisens (EUPL-1.2)
-  og hva kommunens IKT må gjøre før appen tas i bruk (gjennomgang av koden, testing, ROS-analyse, HTTPS og nettverkstilgang).
+- **Om appen:** **Admin → Om appen** viser hvordan andre kan sette opp appen selv (knappen «Sett opp i Azure», Docker og
+  lenke til veiledningen), hva de bør gjøre når den er oppe (teste selv, liten pilot, ta vare på `DATA_KEY`, IKT, én konto
+  per person, rydde etterpå), hva appen gjør, hva som lagres, hvordan den er laget, og utvikler, lisens og kildekode.
 
 ## Roller
 

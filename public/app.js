@@ -2248,33 +2248,64 @@ async function resetHjelp(rolle){
   try{ await api('DELETE', `/api/hjelp/${rolle}`); await loadHjelpAdmin(); toast('Standardteksten er tilbake'); }
   catch(e){ handleWriteErr(e); }
 }
-/** Admin → Om appen: hvordan appen er bygget, hvem som har laget den, og krav før bruk. Statisk innhold, i stikkordsform. */
+/** Admin → Om appen: hva appen er, hvordan andre kan sette den opp selv (Azure med ett klikk, Docker), og hva de bør gjøre etterpå. Statisk innhold. */
+const AZURE_DEPLOY = 'https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Ffrode81%2Fepjmigrering%2Fmain%2Fazure%2Fazuredeploy.json';
+const REPO = 'https://github.com/frode81/epjmigrering';
 function omCard(){
-  const facts = rows => `<dl class="om-facts">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
-  const sec = (ic,t,rows) => `<div class="card pad om-sec"><h3><span class="om-ic" aria-hidden="true">${ic}</span>${t}</h3>${facts(rows)}</div>`;
-  const krav = ['Gjennomgå kildekoden','Test i eget testmiljø med testdata','ROS-analyse, og DPIA ved behov','HTTPS og <code>COOKIE_SECURE=1</code>','Begrens nettverkstilgang (VPN, brannmur, <code>ALLOW_IPS</code>)','Krypteringsnøkkel <code>DATA_KEY</code>, lagret atskilt','Kryptert disk og testet sikkerhetskopi','Én konto per person','Slett data når migreringen er ferdig'];
+  const ext = (href, t) => `<a class="om-lnk" href="${href}" target="_blank" rel="noopener noreferrer">${t} ↗</a>`;
+  const opt = (tag, enklest, t, tekst, handling, meta) => `<div class="card pad om-opt"><span class="om-tag${enklest?' on':''}">${tag}</span><h3>${t}</h3><p>${tekst}</p><div class="om-opt-act">${handling}</div><span class="om-meta">${meta}</span></div>`;
+  const item = (ic, t, tekst) => `<li><span class="om-i" aria-hidden="true">${ic}</span><span><b>${t}</b>${tekst}</span></li>`;
+  const funksjoner = [
+    [IC.upload,'Importer listen','Last opp en Excel-liste med gamle EPJ-ID-er og avdeling. Appen fordeler dem i en kø.'],
+    [IC.user,'Én bruker om gangen','Medarbeideren henter neste bruker, gjerne på mobilen. Ingen andre kan ta den samme imens.'],
+    [IC.check,'Sjekkliste med instruksjoner','Hvert punkt kan ha egen forklaring med bilder, så alle gjør det likt.'],
+    [IC.flag,'Avvik som følges opp','Det som ikke går, markeres som avvik med notat, og koordinator kvitterer ut når det er løst.'],
+    [IC.dash,'Live oversikt','Fremdrift per avdeling, oppdatert hos alle samtidig. Kan også vises på storskjerm uten innlogging.'],
+    [IC.download,'Rapport og eksport','Tidsbruk og status per avdeling, og alt kan lastes ned som Excel når dere er ferdige.'],
+  ];
+  const etterpa = [
+    [IC.check,'Test at alt virker','Når appen er oppe, er det dere som sjekker at den fungerer hos dere: logg inn, migrer noen testbrukere, og prøv sikkerhetskopi og gjenoppretting.'],
+    [IC.user,'Start med en liten pilot','La noen få medarbeidere på en liten avdeling bruke den først. Juster sjekklisten og hjelpeteksten før alle slippes til.'],
+    [ICN.key,'Ta vare på nøkkelen','Kopier <code>DATA_KEY</code> til et trygt sted, atskilt fra databasen. Den trengs for å lese notatene etter en gjenoppretting.'],
+    [ICN.shield,'Ta en prat med IKT','De kan hjelpe med Microsoft-innlogging, tilgang fra kommunens nett og ROS-vurdering.'],
+    [IC2.lock,'Én konto per person','Da vet dere hvem som har gjort hva, og loggen blir riktig.'],
+    [IC.trash,'Rydd når dere er ferdige','Last ned rapporten og slett dataene, i Azure ved å slette ressursgruppen. Da stopper også kostnadene.'],
+  ];
   return `<div class="om">
     <div class="card pad om-hero">
-      <h2>EPJ-migrering</h2>
-      <p class="sub">Fordeler, følger opp og kvitterer ut den manuelle migreringen fra gammelt til nytt EPJ.</p>
-      <div class="om-chips">
-        <span class="om-chip"><span class="k">Utviklet av</span>Frode Røste</span>
-        <a class="om-chip" href="https://github.com/frode81/epjmigrering" target="_blank" rel="noopener noreferrer"><span class="k">Kildekode</span>GitHub ↗</a>
-        <span class="om-chip"><span class="k">Lisens</span>EUPL-1.2, åpen kildekode</span>
-        <span class="om-chip"><span class="k">Demo</span>Cloudflare Workers</span>
-      </div>
+      <h2>Vil dere bruke appen selv?</h2>
+      <p class="om-lead">EPJ-migrering er gratis og åpen kildekode. Velg det som passer dere. De fleste er i gang på under en halvtime.</p>
     </div>
-    <div class="om-warn" role="note">
-      <div class="om-warn-h"><span class="om-ic" aria-hidden="true">${ICN.shield}</span><div><b>Kun for kommunens interne nett</b><span>Kommunens IKT må gjennomgå, teste og sikre løsningen før den tas i bruk.</span></div></div>
-      <ul class="om-krav">${krav.map(k=>`<li><span class="om-ck" aria-hidden="true">${IC.check}</span><span>${k}</span></li>`).join('')}</ul>
+    <div class="om-opts">
+      ${opt('Enklest', true, 'Azure med ett klikk', 'Appen, databasen og sikkerhetskopi lages i deres eget Azure-abonnement. Ingen server å drifte.',
+        `<a class="om-az" href="${AZURE_DEPLOY}" target="_blank" rel="noopener noreferrer"><span class="om-az-logo" aria-hidden="true">A</span>Sett opp i Azure</a>`, 'Ca. 300 kr i måneden · ti minutter')}
+      ${opt('Egen server', false, 'Docker', 'Kjør appen på en server i kommunen, med én datafil og automatisk sikkerhetskopi.', ext(`${REPO}#docker`, 'Slik gjør dere det'), 'Gratis · krever litt IT')}
+      ${opt('Les mer', false, 'Veiledningen', 'Alt om oppsett, roller, Microsoft-innlogging, sikkerhet og sikkerhetskopi.', ext(`${REPO}#readme`, 'Åpne på GitHub'), 'Til dere og IKT')}
+    </div>
+    <div class="card pad">
+      <h3 class="om-h">Når den er oppe</h3>
+      <p class="om-sub">Seks ting som gjør det trygt og ryddig. Ingen av dem tar lang tid. Mer i ${ext(`${REPO}#f%C3%B8r-dere-g%C3%A5r-live`, '«Før dere går live»')}.</p>
+      <ul class="om-list">${etterpa.map(([ic,t,x])=>item(ic,t,x)).join('')}</ul>
+    </div>
+    <div class="card pad">
+      <h3 class="om-h">Hva appen gjør</h3>
+      <p class="om-sub">Den gjør den manuelle overgangen fra gammelt til nytt EPJ enklere å fordele, følge opp og kvittere ut. Selve journaldataene flyttes i EPJ-systemene, ikke her.</p>
+      <ul class="om-list">${funksjoner.map(([ic,t,x])=>item(ic,t,x)).join('')}</ul>
     </div>
     <div class="om-grid">
-      ${sec(IC.dash,'Oppbygging',[['Server','Node.js 22 og Hono'],['Drift','Docker på kommunens interne server'],['Nettside','Egen kode, ingen eksterne skript'],['Live','Oppdateres hos alle samtidig']])}
-      ${sec(ICN.key,'Lagring',[['Database','SQLite, én fil på serveren'],['Innhold','EPJ-ID, avdeling, status, notater, logg'],['Aldri','Navn, fødselsnummer, diagnoser']])}
-      ${sec(ICN.shield,'Sikkerhet',[['Passord','scrypt-hash, begrensning av forsøk'],['Notater','Kryptert med AES-256-GCM'],['Tilgang','Roller sjekkes på serveren'],['Sporing','Alle endringer logges']])}
-      ${sec(IC.download,'Sikkerhetskopi',[['Hvordan','Admin → Eksport, eller <code>sqlite3 db.sqlite ".backup kopi.sqlite"</code>'],['Viktig','Ikke kopier .sqlite-fila mens appen kjører. Bruk metodene over, ellers kan kopien bli ødelagt.'],['Hvor ofte','Minst daglig, lagret kryptert og atskilt fra serveren'],['Nøkkel','Notatene i kopien kan bare leses med samme <code>DATA_KEY</code>'],['Test','Gjenopprett jevnlig i testmiljøet']])}
+      <div class="card pad om-sec"><h3>Hva lagres</h3><dl class="om-facts">
+        <div><dt>Lagres</dt><dd>Gammel EPJ-ID, avdeling, status, avkryssing og notater, og en logg over hvem som gjorde hva</dd></div>
+        <div><dt>Aldri</dt><dd>Pasientnavn, fødselsnummer eller journalinnhold. Skriv heller ikke slikt i notatene.</dd></div>
+        <div><dt>Personvern</dt><dd>EPJ-ID-er er personopplysninger. Avklar bruken med personvernombudet før dere starter.</dd></div>
+      </dl></div>
+      <div class="card pad om-sec"><h3>Slik er den laget</h3><dl class="om-facts">
+        <div><dt>Teknikk</dt><dd>Node.js og Hono, egen nettside uten eksterne skript. Virker på PC og mobil.</dd></div>
+        <div><dt>Database</dt><dd>SQLite i Docker, eller PostgreSQL i Azure</dd></div>
+        <div><dt>Sikkerhet</dt><dd>Notater kryptert (AES-256-GCM), passord hashet, roller sjekkes på serveren. Testet og skannet automatisk.</dd></div>
+        <div><dt>Innlogging</dt><dd>Brukernavn og passord, eller Microsoft (Entra ID)</dd></div>
+      </dl></div>
     </div>
-    <p class="om-foot"><b>Demoen</b> kjører på Cloudflare og er bare for visning og testing. Ikke legg inn ekte data der. · Det nye EPJ-systemet er alltid fasit. · Tredjepartskode: hono og qrcode-generator (MIT), jsQR og SheetJS (Apache-2.0).</p>
+    <p class="om-foot">Utviklet av <b>Frode Røste</b> · Åpen kildekode, <b>EUPL-1.2</b> · ${ext(REPO,'GitHub')} · Tredjepartskode: hono og qrcode-generator (MIT), jsQR og SheetJS (Apache-2.0) · Det nye EPJ-systemet er alltid fasit.</p>
   </div>`;
 }
 function downloadSample(){

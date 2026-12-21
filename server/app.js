@@ -340,15 +340,17 @@ export async function createApp(db, opts = {}) {
       return c.redirect(url, 302);
     });
 
+    // Tekst fra adressen kan inneholde linjeskift og kontrolltegn som lager falske linjer i loggen. Byttes ut med mellomrom og kortes ned.
+    const tilLogg = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 200);
     app.get('/api/auth/entra/callback', async (c) => {
       const q = c.req.query();
-      if (q.error) { console.warn('Entra ID:', q.error, String(q.error_description || '').split('\n')[0]); return fail(c, q.error === 'access_denied' ? 'avbrutt' : 'feil'); }
+      if (q.error) { console.warn('Entra ID:', tilLogg(q.error), tilLogg(q.error_description)); return fail(c, q.error === 'access_denied' ? 'avbrutt' : 'feil'); }
       const ip = ipOf(c), lk = lenkeKey('entra', q.state);
       if (!(await limiter.take(ip, lk))) return fail(c, 'forsok');
       let id;
       try {
         id = await entra.finish({ code: q.code, state: q.state, cookie: parseCookies(c.req.header('cookie'))[OIDC_COOKIE], redirectUri: redirectUri(c) });
-      } catch (e) { console.warn('Entra ID-innlogging feilet:', e?.message || e); return fail(c, 'feil'); }
+      } catch (e) { console.warn('Entra ID-innlogging feilet:', tilLogg(e?.message || e)); return fail(c, 'feil'); }
       // Microsoft har bekreftet hvem personen er: forsøket teller ikke som feil, selv om personen mangler rolle eller er deaktivert.
       await limiter.ok(ip, lk);
       const role = roleFromClaims(id.roles);

@@ -773,6 +773,15 @@ Direkte avhengigheter: `hono` (og `@hono/node-server` for Docker/Node), `qrcode-
 `npm audit --omit=dev` gir 0 kjente sårbarheter. Kjør den regelmessig, og bygg imaget på nytt
 for å få sikkerhetsoppdateringer i Node og basisimaget.
 
+### Automatisk sikkerhetsskanning
+Tre uavhengige verktøy sjekker koden og appen. Alle er gratis for offentlige repoer.
+
+- **CodeQL** (`.github/workflows/codeql.yml`) leter etter sikkerhetsfeil i koden på hver PR, ved push til `main` og hver mandag. Funn vises under *Security → Code scanning* og kommenteres på PR-en.
+- **SonarQube Cloud** vurderer feil, sikkerhet og vedlikeholdbarhet ved hver push og PR, med karakter A–E. Innstillinger og vurderte falske alarmer står i `.sonarcloud.properties`. Rapport: <https://sonarcloud.io/project/overview?id=frode81_epjmigrering>.
+- **OWASP ZAP** (`.github/workflows/zap.yml`) starter appen med en tom testdatabase og angriper den slik en inntrenger ville gjort: grunnskann av nettsiden og aktivt angrep på API-et som innlogget koordinator (`scripts/zap-openapi.js` lister rutene). Kjører hver mandag og på PR-er som endrer `server/` eller `public/`, og feiler ved funn med risiko Middels eller Høy. Rapportene ligger som vedlegg (`zap-rapporter`) på kjøringen. Under *Actions → OWASP ZAP → Run workflow* kan du også grunnskanne en kjørende installasjon.
+
+Dependabot-varsler og secret scanning slås på under *Settings → Advanced Security*.
+
 ### Kjente begrensninger
 - Ingen tofaktorinnlogging med passord. Bruk Microsoft-innlogging (`INNLOGGING=entra` eller `begge`) for å få kommunens tofaktor, og beskytt ellers appen med nettverkstilgang (`ALLOW_IPS`, VPN eller brannmur) hvis den skal nås utenfor interne nett.
 - Innloggingsbegrensningen (10 feil per IP/brukernavn og 100 per IP per 15 min) ligger i databasen, så den gjelder også etter omstart og på tvers av Cloudflare-instanser. Deler mange en offentlig IP (NAT), deler de også grensen per IP. Øk da `LOGIN_IP_MAX`.
@@ -915,11 +924,12 @@ migrations/postgres/  database-skjema for PostgreSQL (samme nummer som i migrati
 scripts/build-assets.js   samler statiske filer for Cloudflare
 scripts/install-hooks.js  aktiverer .githooks/ ved npm install
 scripts/lasttest.js       lasttest med mange samtidige medarbeidere
+scripts/zap-openapi.js    API-oversikt som OWASP ZAP-skanningen angriper
 e2e/                      nettlesertester (Playwright): medarbeider, koordinator, samtidig (mange nettlesere), lib.js
 vendor/xlsx-0.20.3.tgz    SheetJS (Excel)
 wrangler.jsonc            Cloudflare-oppsett
 .githooks/pre-commit      kjører npm test før hver commit
-.github/workflows/        GitHub Actions: npm ci, npm test (SQLite, PostgreSQL og D1), npm audit og nettlesertester
+.github/workflows/        GitHub Actions: npm ci, npm test (SQLite, PostgreSQL og D1), npm audit, nettlesertester, Docker-image, CodeQL og OWASP ZAP
 test/
   helpers.js              starter appen mot en database i minnet (PostgreSQL med TEST_DATABASE_URL, D1 med TEST_DB=d1)
   d1-helper.js            ny, tom D1-database lokalt (wrangler getPlatformProxy) med migreringene kjørt

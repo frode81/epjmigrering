@@ -1,0 +1,51 @@
+name: CodeQL
+
+# Sikkerhetsanalyse av koden med GitHubs CodeQL (gratis for offentlige repoer).
+# Funn vises under Security → Code scanning, og nye funn kommenteres på pull requester.
+# Kjører på hver PR, ved push til main og en gang i uka (nye regler fanger gamle feil).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyser (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # javascript-typescript: server og klient. actions: selve workflow-filene.
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - vendor
+              - public/fonts
+              - test
+              - e2e
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

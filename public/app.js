@@ -200,7 +200,7 @@ function setUsers(list){ S.names = {}; for (const u of list||[]) S.names[u.id] =
 async function loadState(){
   const t0 = Date.now();
   const screen = S.screen; // infoskjerm: egen adresse, ingen innlogget bruker og ingen sjekkliste-kladd
-  const s = await api('GET', screen ? '/api/screen/'+screen : '/api/state');
+  const s = await api('GET', screen ? '/api/screen/'+encodeURIComponent(screen) : '/api/state');
   S.skew = s.serverNow - Math.round((t0+Date.now())/2);
   if (!screen){ S.me = s.me; setRole(); S.kunngj = s.kunngjoringer || []; }
   S.config = !screen && S._ckDraft ? {...s.config, sjekkliste:S._ckDraft} : s.config;
@@ -218,7 +218,7 @@ let reconnectT = null, reloadT = null;
 function connect(){
   clearTimeout(reconnectT);
   closeEs();
-  const es = new EventSource(S.screen ? '/api/screen/'+S.screen+'/events' : '/api/events');
+  const es = new EventSource(S.screen ? '/api/screen/'+encodeURIComponent(S.screen)+'/events' : '/api/events');
   S.es = es;
   let hadError = false;
   es.onopen = ()=>{ S.stale=false; setLive('on','Live'); if (hadError){ hadError=false; loadState().catch(()=>{}); } };
@@ -1550,7 +1550,7 @@ function rapportCard(){
   if (r.dager?.length){
     const map = new Map(r.dager.map(x=>[x.dag, x]));
     const d0 = new Date(r.dager[0].dag+'T12:00:00'), d1 = new Date(r.dager[r.dager.length-1].dag+'T12:00:00');
-    for (let d=new Date(d0); d<=d1; d.setDate(d.getDate()+1)){
+    for (let d=new Date(d0); d<=d1; d=new Date(d.getFullYear(), d.getMonth(), d.getDate()+1, 12)){
       const k = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`, x = map.get(k) || {ferdig:0, avvik:0};
       dagItems.push({n:x.ferdig+x.avvik, label:`${d.getDate()}.${d.getMonth()+1}`, tip:`${d.toLocaleDateString('nb-NO',{weekday:'short',day:'numeric',month:'short'})}: ${fmt(x.ferdig+x.avvik)} behandlet (${fmt(x.ferdig)} ferdig, ${fmt(x.avvik)} avvik)`});
     }

@@ -250,6 +250,16 @@ describe('INNLOGGING=begge', () => {
     assert.equal(r.location, '/?entra=avbrutt');
   });
 
+  test('feiltekst fra adressen kan ikke lage falske linjer i loggen', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const falsk = encodeURIComponent('x\n2026-01-01 Innlogget som admin\r\u2028');
+    const r = await client(srv.base)('GET', `/api/auth/entra/callback?error=${falsk}&error_description=${falsk}`);
+    assert.equal(r.location, '/?entra=feil');
+    const linje = warn.mock.calls.map((c) => c.arguments.join(' ')).join('\n');
+    assert.match(linje, /Innlogget som admin/);
+    assert.doesNotMatch(linje, /[\r\n\u2028]/);
+  });
+
   test('Microsoft-kontoer kan ikke bytte passord i appen', async () => {
     const cl = client(srv.base);
     await entraLogin(fx, cl, person({ oid: randomUUID(), preferred_username: 'per@kommune.no', roles: ['Medarbeider'] }));

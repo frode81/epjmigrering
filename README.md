@@ -5,6 +5,19 @@ Excel-liste med gamle EPJ-ID-er og avdeling. Medarbeiderne henter én og én bru
 mobil), huker av sjekklisten og markerer **Ferdig** eller **Avvik**. En live oversikt viser
 fremdrift, også på storskjerm uten innlogging.
 
+Appen har egen innlogging (eller Microsoft Entra ID) og kjører med samme kode på tre måter:
+
+- **Docker / Node.js** med en SQLite-fil. Anbefalt for drift i kommunen.
+- **Docker / Node.js** med **PostgreSQL**, f.eks. i Azure, ved å sette `DATABASE_URL`.
+- **Cloudflare Workers** med **D1**-database og en Durable Object for live-oppdateringer.
+
+**Innhold:** [Om verktøyet](#om-verktøyet) · [Kom i gang](#kom-i-gang) · [Docker](#docker) ·
+[PostgreSQL og Azure](#postgresql-og-azure) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) ·
+[Roller](#roller) · [Microsoft-innlogging](#innlogging-med-microsoft-entra-id) · [Infoskjermer](#infoskjermer-uten-innlogging) ·
+[Konfigurasjon](#konfigurasjon) · [Mange brukere samtidig](#mange-brukere-samtidig) · [Sikkerhet](#sikkerhet) ·
+[Driftssjekkliste](#driftssjekkliste) · [Før dere går live](#før-dere-går-live) · [Backup](#backup-og-gjenoppretting) ·
+[Utvikling](#utvikling) · [Lisens](#lisens)
+
 ## Om verktøyet
 
 EPJ-migrering er et lite internt verktøy som hjelper en kommune med å flytte brukere fra gammelt til
@@ -118,7 +131,7 @@ erDiagram
 
     avdelinger { int id string navn }
     brukere { int id string epj_id int avd_id string status string sjekk string sjekk_av string notat int claim_by int claim_at int claim_until int tid_ms int done_by int done_at int kvittert_by int kvittert_at string kvittert_notat int rad int updated_at }
-    users { int id string username string name string role bool active bool must_change int last_login }
+    users { int id string username string name string role bool active bool must_change int last_login string entra_oid }
     logg { int id int at int user_id int bruker_id string handling string detaljer string epj_id }
     sessions { string token int user_id int expires_at string rolle }
     login_tokens { string token int user_id int created_by int expires_at }
@@ -141,9 +154,24 @@ erDiagram
 | `sessions`, `login_tokens` | Innloggingsøkter og engangslenker, lagret som SHA-256-hash. `sessions.rolle` er rollen en koordinator har byttet til i økten (NULL = vanlig) |
 | `rate_limits` | Tellere for innloggingsforsøk per brukernavn og per IP |
 
-Migreringene i `migrations/` bygger skjemaet steg for steg: `0001` grunnskjema, `0002` indekser, `0003` status
-`delvis`, `0004` `sjekk_av`, `0005` tidsbruk (`claim_at`, `tid_ms`), `0006` `must_change`, `0007` indeks på
-`logg.user_id`, `0008` tabellen `bilder`, `0009` tabellen `kunngjoringer` `0010` kvittering av avvik (`kvittert_by`, `kvittert_at`, `kvittert_notat`) `0011` `users.entra_oid` (kobling til Microsoft Entra ID) og `0012` `sessions.rolle` (bytt rolle). Hver fil kjøres bare én gang og føres i `schema_migrations`.
+Migreringene i `migrations/` bygger skjemaet steg for steg. Hver fil kjøres bare én gang og føres i `schema_migrations`:
+
+| Fil | Endring |
+|---|---|
+| `0001` | Grunnskjema |
+| `0002` | Indekser |
+| `0003` | Status `delvis` |
+| `0004` | `sjekk_av` (hvem som kvitterte hvert punkt) |
+| `0005` | Tidsbruk (`claim_at`, `tid_ms`) |
+| `0006` | `must_change` (bytte av startpassord) |
+| `0007` | Indeks på `logg.user_id` |
+| `0008` | Tabellen `bilder` |
+| `0009` | Tabellen `kunngjoringer` |
+| `0010` | Kvittering av avvik (`kvittert_by`, `kvittert_at`, `kvittert_notat`) |
+| `0011` | `users.entra_oid` (kobling til Microsoft Entra ID) |
+| `0012` | `sessions.rolle` (bytt rolle) |
+
+PostgreSQL har hele skjemaet til og med `0012` i én fil (`migrations/postgres/0012_skjema.sql`). Nye migreringer får samme nummer i begge mappene.
 
 Notater og loggdetaljer lagres kryptert. Sesjonstokener og engangslenker lagres bare som
 SHA-256-hash. Infoskjermer får bare anonymiserte data, uten EPJ-ID og notater.
@@ -183,18 +211,6 @@ sequenceDiagram
 </p>
 
 Bildene bruker testdata. Avdelingsnavnene og EPJ-ID-ene er fiktive.
-
----
-
-Appen har egen innlogging og kan kjøres på to måter, med samme kode og samme database-skjema:
-
-- **Docker / Node.js** med en SQLite-fil (ingen byggesteg), eller med **PostgreSQL** (f.eks. i Azure) ved å sette `DATABASE_URL`.
-- **Cloudflare Workers** med **D1**-database og en Durable Object for live-oppdateringer.
-
-**Innhold:** [Om verktøyet](#om-verktøyet) · [Kom i gang](#kom-i-gang) · [Docker](#docker) · [PostgreSQL og Azure](#postgresql-og-azure) · [Cloudflare Workers og D1](#cloudflare-workers-og-d1) · [Bruk](#bruk) · [Roller](#roller) ·
-[Infoskjermer](#infoskjermer-uten-innlogging) · [Konfigurasjon](#konfigurasjon) ·
-[Sikkerhet](#sikkerhet) · [Driftssjekkliste](#driftssjekkliste) ·
-[Backup](#backup-og-gjenoppretting) · [Utvikling](#utvikling)
 
 ---
 
@@ -431,7 +447,7 @@ appen bare for kontorets nett. Egne domener og Cloudflare Access settes opp i Cl
 med `DATA_KEY=…` og `COOKIE_SECURE=0` (lokal utvikling går over http).
 
 **Oppdateringer:** `npm run cf:deploy` igjen. Nye migreringer legges som nye filer i `migrations/`
-(`0002_….sql`), aldri ved å endre en som allerede er kjørt.
+(f.eks. `0013_….sql`, og samme nummer i `migrations/postgres/`), aldri ved å endre en som allerede er kjørt.
 
 **Gode å vite på Cloudflare**
 - Passord hashes med scrypt, som bruker mer enn de 10 ms CPU-tid gratisplanen gir per forespørsel.
@@ -439,7 +455,7 @@ med `DATA_KEY=…` og `COOKIE_SECURE=0` (lokal utvikling går over http).
 - Åpne live-forbindelser holdes av én Durable Object, som regnes som aktiv så lenge noen har appen
   åpen. For et lite team er det ubetydelig, men det er ikke gratis hele døgnet.
 - D1 har ingen transaksjoner på tvers av setninger. Appen bruker derfor enkeltsetninger og
-  «compare-and-set», slik at to medarbeidere aldri får samme bruker. Testen med samtidige kall kjører mot SQLite; testene kjører ikke mot D1 ennå.
+  «compare-and-set», slik at to medarbeidere aldri får samme bruker. Testene, også de med samtidige kall, kjøres mot D1 lokalt (`TEST_DB=d1 npm test`) i GitHub Actions.
 - `/healthz` finnes ikke på Workers. Feil oppsett (feil `DATA_KEY`, ugyldig `ALLOW_IPS` eller
   migreringer som ikke er kjørt) gir 503 med forklaringen i Workers-loggen, ikke i svaret.
 - Sikkerhetskopi: «Last ned sikkerhetskopi» i appen gir en `.sql`-fil (data, uten økter og
@@ -510,10 +526,11 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   migreringssiden for alle innloggede, med en gang (live). Type *Info* (blå) eller *Viktig* (gul), av/på uten å slette,
   og valgfritt tidspunkt da den skjules av seg selv. Hver medarbeider kan lukke en kunngjøring i sin nettleser; endres
   den, vises den igjen. Ren tekst (ingen HTML), maks 500 tegn. Vises ikke på infoskjermene. Endringer logges.
-- **Hjelp («?»):** knappen ved siden av søk på Migrer-siden, øverst til høyre (PC) og under Konto viser hjelp tilpasset rollen
-  man er logget inn med: medarbeider, kun lesing eller koordinator. ?-knappen ved søk på Migrer-siden viser alltid hjelp for migrering (medarbeiderhjelpen), for alle roller; knappen øverst til høyre (PC) og under Konto viser hjelpen for egen rolle. Standardtekst i stikkordsform følger med. Koordinator
-  endrer teksten og legger til opptil fire bilder per rolle under **Admin → Hjelp**, med forhåndsvisning og «Tilbakestill»
-  til standard. Enkel formatering: `## Overskrift` og `- punkt`. Ren tekst (ingen HTML), maks 4000 tegn. Endringer logges.
+- **Hjelp («?»):** ?-knappen ved søket på Migrer-siden viser alltid hjelpen for migrering, uansett rolle. Knappen øverst
+  til høyre (PC) og under Konto viser hjelpen for rollen man er logget inn med: medarbeider, kun lesing eller koordinator.
+  Standardtekst i stikkordsform følger med. Koordinator endrer teksten og legger til opptil fire bilder per rolle under
+  **Admin → Hjelp**, med forhåndsvisning og «Tilbakestill» til standard. Enkel formatering: `## Overskrift` og `- punkt`.
+  Ren tekst (ingen HTML), maks 4000 tegn. Endringer logges.
   Ingen databasemigrering: tekstene lagres i `settings`.
 - **Manuell migreringsliste (koordinator):** **Admin → Eksport** laster ned hele lista som Excel (oversikt, alle brukere
   og ett ark per avdeling) eller CSV: status, hvem, hvert sjekkpunkt (✓ med navn, «Ikke aktuelt» med navn, eller ☐), hva som mangler, notat/avvik
@@ -774,7 +791,7 @@ Direkte avhengigheter: `hono` (og `@hono/node-server` for Docker/Node), `qrcode-
 for å få sikkerhetsoppdateringer i Node og basisimaget.
 
 ### Automatisk sikkerhetsskanning
-Tre uavhengige verktøy sjekker koden og appen. Alle er gratis for offentlige repoer.
+Tre uavhengige verktøy sjekker koden og appen. Alle er gratis for åpne repoer som dette.
 
 - **CodeQL** (`.github/workflows/codeql.yml`) leter etter sikkerhetsfeil i koden på hver PR, ved push til `main` og hver mandag. Funn vises under *Security → Code scanning* og kommenteres på PR-en.
 - **SonarQube Cloud** vurderer feil, sikkerhet og vedlikeholdbarhet ved hver push og PR, med karakter A–E. Innstillinger og vurderte falske alarmer står i `.sonarcloud.properties`. Rapport: <https://sonarcloud.io/project/overview?id=frode81_epjmigrering>.
@@ -809,8 +826,21 @@ migrering.example.no {
 }
 ```
 
-De live-forbindelsene (SSE) må ikke bufres av proxyen. Caddy gjør dette riktig som standard.
+Live-forbindelsene (SSE) må ikke bufres av proxyen. Caddy gjør dette riktig som standard.
 For nginx: `proxy_buffering off;` og `proxy_read_timeout 1h;`.
+
+## Før dere går live
+
+Koden er testet og skannet (se [Automatisk sikkerhetsskanning](#automatisk-sikkerhetsskanning)). Det som gjenstår før
+produksjon, er drift og organisering, og det må kommunen gjøre selv:
+
+- [ ] **Test en gjenoppretting** fra sikkerhetskopi på serveren appen skal kjøre på (se [Backup og gjenoppretting](#backup-og-gjenoppretting)).
+- [ ] **Sett `LOGIN_IP_MAX` høyt (rundt 1000)** når alle medarbeiderne kommer fra samme kommune-IP (se [Mange brukere samtidig](#mange-brukere-samtidig)).
+- [ ] **Gjør en ROS-vurdering og avklar personvern** med kommunen (behandlingsgrunnlag, tilgang, lagringstid, eventuelt DPIA), siden appen brukes i pasientrelatert arbeid.
+- [ ] **Ta en pentest utført av mennesker** hvis kommunen har en avtale for det. De automatiske skanningene erstatter ikke det.
+- [ ] **Kjør en kort pilot med noen få medarbeidere før hele migreringen.** Bruk en liten avdeling eller et utvalg brukere,
+  og sjekk at innlogging, sjekklisten, instruksjonene og avviksflyten fungerer i praksis. Juster sjekklisten og hjelpeteksten
+  før alle slippes til.
 
 ## Backup og gjenoppretting
 

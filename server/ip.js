@@ -2,7 +2,15 @@
 import { BlockList, isIP } from 'node:net';
 import { bad } from './errors.js';
 
-export const normIp = (ip) => { ip = String(ip || '').trim().split('%')[0]; const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip); return m ? m[1] : ip; };
+// Azure App Service sender X-Forwarded-For med port («203.0.113.5:54321», «[2001:db8::1]:54321»); porten fjernes.
+export const normIp = (ip) => {
+  ip = String(ip || '').trim();
+  const p = /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(ip) || /^\[([^\]]+)\](?::\d+)?$/.exec(ip);
+  if (p) ip = p[1];
+  ip = ip.split('%')[0];
+  const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  return m ? m[1] : ip;
+};
 
 /** «192.168.2.0/24, 10.0.0.5» → ['192.168.2.0/24','10.0.0.5'] (kaster 400 ved ugyldig). */
 export function parseAllow(text) {

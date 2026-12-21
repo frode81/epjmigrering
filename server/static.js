@@ -1,5 +1,5 @@
 // Statiske filer for Node/Docker (Cloudflare bruker i stedet assets-bindingen). Returnerer et Response, som app.js forventer.
-import { readFile, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, extname, resolve, sep } from 'node:path';
 import { VENDOR } from './vendor.js';
@@ -14,15 +14,19 @@ export function staticFiles(publicDir) {
   const root = resolve(publicDir);
   const cache = new Map(); // fil → { mtime, body, etag }
   async function load(file) {
-    const s = await stat(file);
-    if (!s.isFile()) return null;
-    const hit = cache.get(file);
-    if (hit && hit.mtime === s.mtimeMs) return hit;
-    const body = await readFile(file);
-    const entry = { mtime: s.mtimeMs, body, etag: '"' + createHash('sha1').update(body).digest('base64url') + '"' };
-    if (cache.size > 200) cache.clear();
-    cache.set(file, entry);
-    return entry;
+    // Samme filhåndtak til stat og lesing, så fila ikke kan byttes ut mellom de to.
+    const fh = await open(file, 'r');
+    try {
+      const s = await fh.stat();
+      if (!s.isFile()) return null;
+      const hit = cache.get(file);
+      if (hit && hit.mtime === s.mtimeMs) return hit;
+      const body = await fh.readFile();
+      const entry = { mtime: s.mtimeMs, body, etag: '"' + createHash('sha256').update(body).digest('base64url') + '"' };
+      if (cache.size > 200) cache.clear();
+      cache.set(file, entry);
+      return entry;
+    } finally { await fh.close(); }
   }
   return async function serve(req) {
     let path;

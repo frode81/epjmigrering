@@ -11,7 +11,7 @@ import { backupConfig, startAutoBackup } from './autobackup.js';
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
-const loopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+const loopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1'; // NOSONAR: sjekker nettopp loopback
 
 /** Innloggingsinnstillingene (se entra.js). Klienthemmeligheten kan ligge i en fil (ENTRA_CLIENT_SECRET_FILE), som DATA_KEY. */
 const loginEnv = () => ({

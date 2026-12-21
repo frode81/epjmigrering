@@ -32,18 +32,20 @@ export function toPg(sql) {
   if (out !== undefined) return out;
   out = '';
   let n = 0;
-  for (let i = 0; i < sql.length; i++) {
+  let i = 0;
+  while (i < sql.length) {
     const ch = sql[i];
     if (ch === "'" || ch === '"') {
       let j = i + 1;
       while (j < sql.length) { if (sql[j] === ch) { if (sql[j + 1] === ch) { j += 2; continue; } break; } j++; }
-      out += sql.slice(i, j + 1); i = j;
+      out += sql.slice(i, j + 1); i = j + 1;
     } else if (ch === '-' && sql[i + 1] === '-') {
       const j = sql.indexOf('\n', i); const end = j < 0 ? sql.length : j;
-      out += sql.slice(i, end); i = end - 1;
-    } else if (ch === '?') {
-      out += '$' + ++n;
-    } else out += ch;
+      out += sql.slice(i, end); i = end;
+    } else {
+      out += ch === '?' ? '$' + ++n : ch;
+      i++;
+    }
   }
   out = out.replace(/\bIS\s+NOT\s+(\$\d+)/gi, 'IS DISTINCT FROM $1').replace(/\bIS\s+(\$\d+)/gi, 'IS NOT DISTINCT FROM $1');
   if (cache.size > 500) cache.clear();

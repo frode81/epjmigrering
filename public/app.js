@@ -229,8 +229,8 @@ function connect(){
     else if (m.t==='rows') applyRows(m.rows);
     else if (m.t==='freed') freedByAdmin(m);
     else if (m.t==='config'){ S.config = S._ckDraft ? {...m.config, sjekkliste:S._ckDraft} : m.config; schedule(); }
-    else if (m.t==='kunngjoringer'){ S.kunngj = m.list || []; if (S.canEdit && S.view==='admin' && S.admTab==='kunngjoringer') loadKunngj(); schedule(); }
-    else if (m.t==='users'){ setUsers(m.users); if (S.canEdit && S.view==='admin') loadUsers(); schedule(); }
+    else if (m.t==='kunngjoringer'){ S.kunngj = m.list || []; if (S.canEdit && S.view==='admin' && S.admTab==='kunngjoringer') void loadKunngj(); schedule(); }
+    else if (m.t==='users'){ setUsers(m.users); if (S.canEdit && S.view==='admin') void loadUsers(); schedule(); }
     else if (m.t==='reload'){ clearTimeout(reloadT); reloadT = setTimeout(()=>loadState().catch(()=>{}), 150); }
     else if (m.t==='me'){ api('GET','/api/me').then(r=>{ if (r.user){ S.me=r.user; setRole(); route(); } }).catch(()=>{}); }
     else if (m.t==='refresh' && S.screen){ location.reload(); }
@@ -399,7 +399,7 @@ async function finish(status){
   const cel = buildCelebration(status, d, id);
   closeCur();
   startCelebration(cel);
-  if (cel.left > 0) nextBruker(status==='delvis' ? id : undefined);   // en nettopp delvis parkert bruker hentes ikke rett tilbake   // neste reserveres i bakgrunnen mens bekreftelsen vises
+  if (cel.left > 0) void nextBruker(status==='delvis' ? id : undefined);   // en nettopp delvis parkert bruker hentes ikke rett tilbake   // neste reserveres i bakgrunnen mens bekreftelsen vises
 }
 async function undoLast(){
   const l = S.lastDone; if (l==null) return; S.lastDone=null;
@@ -555,8 +555,8 @@ function route(){
   if (ok.includes(h) || h==='info') S.view = h;
   else S.view = noData() ? 'info' : defaultView();
   if (S.me?.mustChange){ render(); return; }
-  if (S.view==='konto') loadMyLog();
-  if (S.view==='admin' && S.canEdit){ loadUsers(); loadScreens(); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); if (S.admTab==='hjelp') loadHjelpAdmin(); }
+  if (S.view==='konto') void loadMyLog();
+  if (S.view==='admin' && S.canEdit){ void loadUsers(); void loadScreens(); if (S.admTab==='logg') void loadLog(); if (S.admTab==='rapport') void loadRapport(); if (S.admTab==='hjelp') void loadHjelpAdmin(); }
   S.sheet = null; S.hjelp = null;
   render(); window.scrollTo(0,0);
 }
@@ -750,7 +750,7 @@ async function startScan(){
     if (!code || !code.data) return;
     const token = tokenFromQr(code.data);
     if (!token){ if (t-warned > 2500){ warned = t; msg('Dette er ikke en innloggings-QR for denne appen.'); } return; }
-    stopScan(); qrLogin(token);
+    stopScan(); void qrLogin(token);
   };
   scan.raf = requestAnimationFrame(tick);
 }
@@ -1733,7 +1733,7 @@ async function avvikAction(method){
     const r = await api(method, `/api/brukere/${o.id}/kvitter`, method==='POST' ? {notat:(o.kom||'').trim()} : {});
     if (r?.bruker) applyRows([r.bruker]);
     toast(method==='POST' ? '✓ Avviket er kvittert ut' : 'Kvitteringen er angret. Avviket er åpent igjen.');
-    if (method==='POST') S.avvOpen = null; else { o.busy = false; o.logg = undefined; loadAvvikLog(o); }
+    if (method==='POST') S.avvOpen = null; else { o.busy = false; o.logg = undefined; void loadAvvikLog(o); }
   } catch(e){ o.busy = false; handleWriteErr(e); }
   render();
 }
@@ -1980,7 +1980,7 @@ async function downloadMigreringsliste(){
       ['Bruk lista hvis systemet ikke er tilgjengelig. Kryss av sjekkpunktene (☐ → ✓), skriv hvem som gjorde jobben og dato, og legg det inn i systemet når det er oppe igjen.'],
       [],
       ['Sjekkpunkter'],
-      ...l.sjekkliste.flatMap(i=>[[`${i.nr}. ${i.tekst}${i.annen?' (kontrolleres av en annen enn den som gjorde punktet før)':''}`], ...(i.info?[[`     ${i.info.replace(/\s*\n\s*/g,' · ')}`]]:[])]),
+      ...l.sjekkliste.flatMap(i=>[[`${i.nr}. ${i.tekst}${i.annen?' (kontrolleres av en annen enn den som gjorde punktet før)':''}`], ...(i.info?[[`     ${i.info.split('\n').map(s=>s.trim()).filter(Boolean).join(' · ')}`]]:[])]),
       [],
       ['Avdeling', 'Brukere', ...ST],
       ...avd.map(a=>{ const rows=l.rader.filter(r=>r.avdeling===a), c=cnt(rows); return [a, rows.length, ...ST.map(k=>c[k]||0)]; }),
@@ -2030,7 +2030,7 @@ function kunngjStatus(k, t=now()){
 }
 function kunngjCard(){
   const list = S.kunngjAdmin;
-  if (list===undefined) loadKunngj();
+  if (list===undefined) void loadKunngj();
   const t = now();
   const rows = (list||[]).map(k=>`<div class="kg-row" data-key="kga-${k.id}">
       <div class="grow"><div class="kg-meta">${k.niva==='viktig'?'<span class="badge avvik">Viktig</span>':'<span class="badge pagar">Info</span>'} ${kunngjStatus(k, t)} <span class="note-sm" style="margin:0">Lagt inn ${esc(dtKort(k.opprettet))}</span></div>
@@ -2166,9 +2166,9 @@ function hjelpHtml(tekst){
   for (const raw of String(tekst||'').split('\n')){
     const l = raw.trim();
     if (!l){ flush(); continue; }
-    const h = l.match(/^#{1,3}\s+(.*)$/), li = l.match(/^[-*•]\s+(.*)$/);
-    if (h){ flush(); out.push(`<h4>${esc(h[1])}</h4>`); }
-    else if (li){ if (p) flush(); (ul ||= []).push(`<li>${esc(li[1])}</li>`); }
+    const h = l.match(/^#{1,3}\s(.*)$/), li = l.match(/^[-*•]\s(.*)$/);
+    if (h){ flush(); out.push(`<h4>${esc(h[1].trim())}</h4>`); }
+    else if (li){ if (p) flush(); (ul ||= []).push(`<li>${esc(li[1].trim())}</li>`); }
     else { if (ul) flush(); (p ||= []).push(esc(l)); }
   }
   flush();
@@ -2460,7 +2460,7 @@ async function wipe(){
 async function updateUser(id, patch, okMsg){
   try{ await api('PATCH', `/api/users/${id}`, patch); if (okMsg) toast(okMsg); }
   catch(e){ handleWriteErr(e); }
-  loadUsers();
+  void loadUsers();
 }
 async function createUser(form){
   const f = Object.fromEntries(new FormData(form));
@@ -2468,7 +2468,7 @@ async function createUser(form){
     const r = await api('POST','/api/users', f);
     form.reset(); S.newUserOpen = false;
     await modal({title:'Konto opprettet', text:`Gi denne innloggingen til ${r.user.name}:\n\nBrukernavn: ${r.user.username}\nPassord: ${f.password}\n\nAdresse: ${location.origin}/#migrer`, ok:'OK', cancel:null});
-    loadUsers();
+    void loadUsers();
   }catch(e){ handleWriteErr(e); }
 }
 
@@ -2479,7 +2479,7 @@ function userOf(t){ return S.adminUsers?.find(x=>x.id===+t.dataset.uid); }
 function impReset(){ S.imp=null; render(); }
 const ACT = {
   next: ()=>nextBruker(),
-  next2: ()=>{ closeCur(); nextBruker(); },
+  next2: ()=>{ closeCur(); void nextBruker(); },
   back: async ()=>{ // reservasjonen beholdes. Feiler lagringen, blir man stående så ikke notatet mistes (feilmeldingen vises allerede).
     const id = S.cur; if (id==null) return;
     await flushDoc(id);
@@ -2494,7 +2494,7 @@ const ACT = {
   delvis: ()=>finish('delvis'),
   avvik: ()=>finish('avvik'),
   more: ()=>{ S.sheet='more'; render(); },
-  release: ()=>{ S.sheet=null; release(); },
+  release: ()=>{ S.sheet=null; void release(); },
   expResume: async ()=>{
     const id = S.cur; if (id==null) return;
     const r = await op(id, 'extend');
@@ -2503,20 +2503,20 @@ const ACT = {
   },
   expNext: ()=>nextBruker(S.cur),
   extend: async ()=>{ S.sheet=null; render(); if (S.cur!=null && await op(S.cur, 'extend')) toast('Reservert i 60 nye minutter'); },
-  history: ()=>{ S.sheet=null; render(); if (S.cur!=null) showHistory(S.cur); },
-  copy: ()=>{ const d=getCur(); S.sheet=null; render(); if (d) copyId(String(d.epjId)); },
+  history: ()=>{ S.sheet=null; render(); if (S.cur!=null) void showHistory(S.cur); },
+  copy: ()=>{ const d=getCur(); S.sheet=null; render(); if (d) void copyId(String(d.epjId)); },
   noteOpen: ()=>{ S.sheet=null; S.noteOpen=true; render(); focusNote(); },
   avdSheet: ()=>{ S.sheet='avd'; S.avdQ=''; render(); if (matchMedia('(pointer:fine)').matches) setTimeout(()=>$('#avdIn')?.focus(),80); },
   pickAvd: t=>{ S.avdFilter=t.dataset.avd; ls.set('avdFilter',S.avdFilter); S.sheet=null; haptic(); render(); },
   delvisSheet: ()=>{ S.sheet='delvis'; render(); },
   queue: t=>{ S.queue = t.dataset.q==='delvis' ? 'delvis' : 'ny'; ls.set('queue', S.queue); haptic(); render(); },
   search: ()=>{ S.sheet='search'; S.search=''; render(); setTimeout(()=>$('#searchIn')?.focus(),80); },
-  open: t=>{ const id=+t.dataset.open; S.sheet=null; render(); openFromSearch(id); },
+  open: t=>{ const id=+t.dataset.open; S.sheet=null; render(); void openFromSearch(id); },
   closeSheet: ()=>{ S.sheet=null; render(); },
   noop: ()=>{},
   celeNext: ()=>endCelebration(),
   celeUndo: ()=>undoLast(),
-  scrShow: t=>{ const x = screenOf(t); if (x) showScreenLink(x); },
+  scrShow: t=>{ const x = screenOf(t); if (x) void showScreenLink(x); },
   scrAdd: async ()=>{
     const navn = await modal({title:'Ny infoskjerm', text:'Gi skjermen et navn så du kjenner den igjen, f.eks. «Resepsjon» eller «Kantina».', ok:'Opprett', input:'Navn på skjermen'});
     if (navn==null) return;
@@ -2544,7 +2544,7 @@ const ACT = {
     catch(e){ toast(e.message||'Kunne ikke lage ny lenke.'); }
   },
   scrRefresh: async t=>{
-    try{ const r = await api('POST', t.dataset.sid?`/api/screens/${t.dataset.sid}/refresh`:'/api/screens/refresh', {}); toast(r.sent?'Ber skjermen laste inn på nytt …':'Skjermen er ikke lenger tilkoblet.'); loadScreens(); }
+    try{ const r = await api('POST', t.dataset.sid?`/api/screens/${t.dataset.sid}/refresh`:'/api/screens/refresh', {}); toast(r.sent?'Ber skjermen laste inn på nytt …':'Skjermen er ikke lenger tilkoblet.'); void loadScreens(); }
     catch(e){ toast(e.message||'Kunne ikke sende.'); }
   },
   scrDel: async t=>{
@@ -2553,17 +2553,17 @@ const ACT = {
     try{ await api('DELETE',`/api/screens/${x.id}`); await loadScreens(); toast('Skjermen er slettet.'); }
     catch(e){ toast(e.message||'Kunne ikke slette.'); }
   },
-  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') loadLog(); if (S.admTab==='rapport') loadRapport(); if (S.admTab==='kunngjoringer') loadKunngj(); if (S.admTab==='hjelp') loadHjelpAdmin(); render(); },
+  admTab: t=>{ S.admTab=t.dataset.t; ls.set('admTab',S.admTab); if (S.admTab==='logg') void loadLog(); if (S.admTab==='rapport') void loadRapport(); if (S.admTab==='kunngjoringer') void loadKunngj(); if (S.admTab==='hjelp') void loadHjelpAdmin(); render(); },
   kLukk: t=>{ const k = S.kunngj.find(x=>x.id===+t.dataset.id); if (!k) return; S.kLukket = {...S.kLukket, [k.id]:k.v}; ls.set('kunngjLukket', S.kLukket); render(); },
   kNy: ()=>{ S.kEdit = {tekst:'', niva:'info', aktiv:true, til:null}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
   kRed: t=>{ const k = kunngjOf(t); if (!k) return; S.kEdit = {...k}; render(); setTimeout(()=>$('#kTekst')?.focus(),50); },
   kEditClose: ()=>{ S.kEdit = null; render(); },
   avvQ: t=>{ S.avvQ = t.dataset.q; S.avvSide = 1; render(); },
   avvPage: t=>{ S.avvSide += +t.dataset.d; render(); },
-  avvOpen: t=>{ const o = S.avvOpen = {id:+t.dataset.id, kom:'', busy:false, logg:undefined}; render(); loadAvvikLog(o); },
+  avvOpen: t=>{ const o = S.avvOpen = {id:+t.dataset.id, kom:'', busy:false, logg:undefined}; render(); void loadAvvikLog(o); },
   avvClose: ()=>{ S.avvOpen = null; render(); },
   avvKvitter: ()=>avvikAction('POST'),
-  avvAngre: async ()=>{ if (await modal({title:'Angre kvitteringen?', text:'Avviket blir åpent igjen og kommer tilbake på listen over åpne avvik.', ok:'Angre kvittering', cancel:'Avbryt'})) avvikAction('DELETE'); },
+  avvAngre: async ()=>{ if (await modal({title:'Angre kvitteringen?', text:'Avviket blir åpent igjen og kommer tilbake på listen over åpne avvik.', ok:'Angre kvittering', cancel:'Avbryt'})) void avvikAction('DELETE'); },
   kEditSave: ()=>saveKunngj(),
   kAktiv: async t=>{ const k = kunngjOf(t); if (!k) return;
     try{ await api('PATCH', `/api/kunngjoringer/${k.id}`, {aktiv:!k.aktiv}); toast(k.aktiv ? 'Kunngjøringen er slått av' : 'Kunngjøringen vises nå'); await loadKunngj(); } catch(e){ handleWriteErr(e); } },
@@ -2604,7 +2604,7 @@ const ACT = {
     a.download = `startpassord-${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   },
   pwClose: async ()=>{ if (await modal({title:'Lukke startpassordene?', text:'Passordene kan ikke vises igjen. Har du skrevet ut lappene eller lastet ned lista?', ok:'Ja, lukk'})){ S.startpw=null; render(); } },
-  rapRefresh: ()=>{ S.rap=null; render(); loadRapport(); },
+  rapRefresh: ()=>{ S.rap=null; render(); void loadRapport(); },
   rapPrint: ()=>{ document.body.classList.add('printing-rapport'); window.print(); setTimeout(()=>document.body.classList.remove('printing-rapport'), 500); },
   freeRow: async t=>{
     const d = S.data.get(+t.dataset.id); if (!d) return;
@@ -2614,9 +2614,9 @@ const ACT = {
     catch(e){ handleWriteErr(e); }
   },
   reopenAdm: async t=>{ const d=S.data.get(+t.dataset.reopen); if(!d) return; if (await modal({title:'Legge tilbake for ny sjekk?', text:`${d.epjId} (${ST_LABEL[d.status].toLowerCase()}, behandlet av ${name(d.doneBy)||'ukjent'}) settes tilbake i køen som «Gjenstår». Avkrysninger og notat beholdes.`, ok:'Legg tilbake', cancel:'Avbryt'})){ await reopen(d.id); if (S.avvOpen?.id===d.id && S.data.get(d.id)?.status!=='avvik'){ S.avvOpen = null; render(); } } },
-  logPage: t=>{ S.logSide = Math.max(1, S.logSide + +t.dataset.d); loadLog(); },
-  myLogPage: t=>{ S.mySide = Math.max(1, S.mySide + +t.dataset.d); loadMyLog(); },
-  myLogClear: ()=>{ S.myQ=''; S.mySide=1; loadMyLog(); render(); },
+  logPage: t=>{ S.logSide = Math.max(1, S.logSide + +t.dataset.d); void loadLog(); },
+  myLogPage: t=>{ S.mySide = Math.max(1, S.mySide + +t.dataset.d); void loadMyLog(); },
+  myLogClear: ()=>{ S.myQ=''; S.mySide=1; void loadMyLog(); render(); },
   qrScan: ()=>startScan(),
   theme: t=>{ setTheme(t.dataset.t); render(); },
   themeToggle: ()=>{ setTheme(isDark() ? 'light' : 'dark'); render(); },
@@ -2624,7 +2624,7 @@ const ACT = {
   dayStep: t=>{ const d=+t.dataset.d; S.dashDay = d===0 ? 0 : Math.max(0, S.dashDay+d); render(); },
   sort: t=>{ S.sortAvd=t.dataset.sort; ls.set('sortAvd',S.sortAvd); render(); },
   reopen: t=>reopen(+t.dataset.reopen),
-  fs: ()=>{ try{ const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); if (p && p.catch) p.catch(()=>toast('Fullskjerm er ikke tillatt her – trykk F11.')); }catch{ toast('Fullskjerm er ikke tillatt her – trykk F11.'); } },
+  fs: async ()=>{ try{ await (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); }catch{ toast('Fullskjerm er ikke tillatt her – trykk F11.'); } },
   impCancel: impReset,
   impGo: ()=>runImport(),
   impAgain: impReset,
@@ -2679,7 +2679,7 @@ const ACT = {
       const ok = await modal({title:`Deaktivere ${u.name}?`, text:'Personen logges ut og kan ikke logge inn igjen. Det de har gjort, beholdes i oversikten. Du kan aktivere kontoen igjen senere.', ok:'Deaktiver', danger:true});
       if (!ok) return;
     }
-    updateUser(u.id, {active:!u.active}, u.active ? 'Kontoen er deaktivert' : 'Kontoen er aktivert');
+    void updateUser(u.id, {active:!u.active}, u.active ? 'Kontoen er deaktivert' : 'Kontoen er aktivert');
   }
 };
 const INP = {
@@ -2699,9 +2699,9 @@ const CHG = {
   kAktivIn: t=>{ if (S.kEdit) S.kEdit.aktiv = t.checked; },
   kTil: t=>{ if (S.kEdit) S.kEdit.til = t.value ? new Date(t.value).getTime() : null; },
   file: t=>handleFile(t.files[0]),
-  ckImg: t=>{ addCkImage(t.files[0]); t.value=''; },
-  hjImg: t=>{ addHjImage(t.files[0]); t.value=''; },
-  bulkFile: t=>{ handleBulkFile(t.files[0]); t.value=''; },
+  ckImg: t=>{ void addCkImage(t.files[0]); t.value=''; },
+  hjImg: t=>{ void addHjImage(t.files[0]); t.value=''; },
+  bulkFile: t=>{ void handleBulkFile(t.files[0]); t.value=''; },
   impSheet: t=>{ S.imp.sheet=t.value; loadSheet(); render(); },
   impId: t=>{ S.imp.ci=+t.value; buildPreview(); render(); },
   impAvd: t=>{ S.imp.ca=+t.value; buildPreview(); render(); },
@@ -2714,8 +2714,8 @@ const FORM = {
   newUser: f=>createUser(f),
   bulkUsers: f=>submitBulk(f),
   doneFilter: f=>{ const d=new FormData(f); S.doneQ={epj:String(d.get('epj')||''), status:String(d.get('status')||''), user:String(d.get('user')||'')}; S.doneSide=1; render(); },
-  logFilter: f=>{ const d=new FormData(f); S.logQ={epj:String(d.get('epj')||''), user:String(d.get('user')||''), alle:d.get('alle')==='on'}; S.logSide=1; S.logRows=undefined; loadLog(); render(); },
-  myLogFilter: f=>{ S.myQ=String(new FormData(f).get('epj')||''); S.mySide=1; S.myLog=undefined; loadMyLog(); render(); }
+  logFilter: f=>{ const d=new FormData(f); S.logQ={epj:String(d.get('epj')||''), user:String(d.get('user')||''), alle:d.get('alle')==='on'}; S.logSide=1; S.logRows=undefined; void loadLog(); render(); },
+  myLogFilter: f=>{ S.myQ=String(new FormData(f).get('epj')||''); S.mySide=1; S.myLog=undefined; void loadMyLog(); render(); }
 };
 function haptic(ms=8){ /* ms kan være tall eller mønster */ try{ if (navigator.vibrate) navigator.vibrate(ms); }catch{} }
 document.addEventListener('click', e=>{
@@ -2732,14 +2732,14 @@ document.addEventListener('change', e=>{ const t=e.target; if (t.dataset && CHG[
 document.addEventListener('keydown', e=>{ if (e.key==='Escape' && (S.hjEdit||S.hjelp) && !document.querySelector('.modal-bg')){ if (S.hjEdit) S.hjEdit=null; else S.hjelp=null; render(); return; } if (e.key==='Escape' && S.avvOpen && !document.querySelector('.modal-bg')){ S.avvOpen=null; render(); return; } if (e.key==='Escape' && S.kEdit && !document.querySelector('.modal-bg')){ S.kEdit=null; render(); return; } if (e.key==='Escape' && S.ckEdit && !document.querySelector('.modal-bg')){ S.ckEdit=null; render(); return; } if (e.key==='Escape' && S.infoOpen && !S.sheet){ S.infoOpen=null; render(); } if (e.key==='Escape' && S.sheet){ S.sheet=null; render(); } if (e.key==='Enter' && (e.target.id==='searchIn'||e.target.id==='avdIn')){ e.target.blur(); } });
 document.addEventListener('dragover', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
 document.addEventListener('dragleave', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d) d.classList.remove('over'); });
-document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); handleFile(e.dataTransfer.files[0]); } });
+document.addEventListener('drop', e=>{ const d=e.target.closest&&e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); void handleFile(e.dataTransfer.files[0]); } });
 // lagre ventende endringer før siden lukkes
-addEventListener('pagehide', ()=>{ for (const id of Object.keys(Q)) if (Q[id].pending){ try{ fetch(`/api/brukere/${id}`, {method:'PATCH', keepalive:true, credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Q[id].pending)}); }catch{} } });
+addEventListener('pagehide', ()=>{ for (const id of Object.keys(Q)) if (Q[id].pending){ try{ void fetch(`/api/brukere/${id}`, {method:'PATCH', keepalive:true, credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Q[id].pending)}); }catch{} } });
 
 /* ================= boot ================= */
 // hvert 30. sek: oppdater nedtelling og utløpte reservasjoner (bare tekst endres – ingen skriving)
 setInterval(()=>{ if (S.me && S.view!=='admin' && !document.hidden) schedule(); }, 30000);
-setInterval(()=>{ if (S.me && S.canEdit && S.view==='admin' && !document.hidden){ if (S.admTab==='infoskjerm') loadScreens(); else loadUsers(); } }, 15000); // hvem er online?
+setInterval(()=>{ if (S.me && S.canEdit && S.view==='admin' && !document.hidden){ if (S.admTab==='infoskjerm') void loadScreens(); else void loadUsers(); } }, 15000); // hvem er online?
 document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) schedule(); });
 
 /* ---------- FULLSKJERM: innholdet skaleres så det passer skjermen (bredde og høyde) ----------
@@ -2767,7 +2767,7 @@ document.addEventListener('fullscreenchange', ()=>{ schedule(); fitFullscreen();
 addEventListener('resize', fitFullscreenSoon);
 new MutationObserver(fitFullscreenSoon).observe(document.getElementById('app')||document.body, {childList:true, subtree:true, characterData:true});
 fitFullscreen();
-(async function boot(){
+void (async function boot(){
   render();
   // Storskjerm uten innlogging: #skjerm=<token>. Hashen beholdes, så siden overlever omlasting.
   const sm = /^#skjerm=([A-Za-z0-9_-]{20,100})$/.exec(location.hash);

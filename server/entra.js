@@ -15,6 +15,8 @@ import { randomBytes, createHash } from 'node:crypto';
 export const LOGIN_MODES = ['passord', 'entra', 'begge'];
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str = (v) => (v == null ? '' : String(v).trim());
+/** Fjerner skråstreker på slutten av en adresse (uten regex, så lange strenger ikke gir treg backtracking). */
+const utenSkraastrek = (s) => { let n = s.length; while (n > 0 && s[n - 1] === '/') n--; return s.slice(0, n); };
 
 /**
  * Leser innstillingene for innlogging. Ugyldige eller ufullstendige verdier stopper oppstarten, så appen aldri
@@ -36,7 +38,7 @@ export function parseLoginConfig(env = {}) {
   const hours = str(env.ENTRA_OKT_TIMER) === '' ? 12 : Number(str(env.ENTRA_OKT_TIMER));
   if (!Number.isInteger(hours) || hours < 1 || hours > 336) throw new Error('ENTRA_OKT_TIMER må være et heltall mellom 1 og 336.');
 
-  let publicUrl = str(env.PUBLIC_URL).replace(/\/+$/, '');
+  let publicUrl = utenSkraastrek(str(env.PUBLIC_URL));
   if (publicUrl) {
     let u; try { u = new URL(publicUrl); } catch { u = null; }
     const local = u && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
@@ -45,7 +47,7 @@ export function parseLoginConfig(env = {}) {
     }
     publicUrl = u.origin;
   }
-  const authority = (str(env.ENTRA_AUTHORITY) || 'https://login.microsoftonline.com').replace(/\/+$/, '');
+  const authority = utenSkraastrek(str(env.ENTRA_AUTHORITY) || 'https://login.microsoftonline.com');
   return {
     mode, passord: mode === 'begge',
     entra: { tenant: tenant.toLowerCase(), clientId: clientId.toLowerCase(), secret, sessionMs: hours * 3600e3, publicUrl, authority },

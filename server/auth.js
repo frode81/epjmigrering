@@ -83,7 +83,7 @@ export function ipScope(ip) {
   const [head, tail] = s.includes('::') ? s.split('::') : [s, null];
   const h = groups(head), t = tail == null ? [] : groups(tail);
   const full = tail == null ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
-  return full.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':') + '::/64';
+  return full.slice(0, 4).map((g) => Number.parseInt(g, 16).toString(16)).join(':') + '::/64';
 }
 
 /**
@@ -132,7 +132,7 @@ export class LoginLimiter {
       if (this.full) return true;
     }
     const n = await this.#bump(key, now);
-    if (Math.random() < 0.02) await this.#cleanup(now);
+    if (Math.random() < 0.02) await this.#cleanup(now); // NOSONAR: bare tilfeldig opprydding, ingen hemmelighet
     return n <= this.max || undo();
   }
   async ok(ip, user) {

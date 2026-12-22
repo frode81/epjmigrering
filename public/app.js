@@ -2255,14 +2255,6 @@ function omCard(){
   const ext = (href, t) => `<a class="om-lnk" href="${href}" target="_blank" rel="noopener noreferrer">${t} ↗</a>`;
   const opt = (tag, enklest, t, tekst, handling, meta, ikt) => `<div class="card pad om-opt"><span class="om-tag${enklest?' on':''}">${tag}</span><h3>${t}</h3>${ikt?`<span class="om-ikt">${ICN.shield} Settes opp av kommunens IKT</span>`:''}<p>${tekst}</p><div class="om-opt-act">${handling}</div><span class="om-meta">${meta}</span></div>`;
   const item = (ic, t, tekst) => `<li><span class="om-i" aria-hidden="true">${ic}</span><span><b>${t}</b>${tekst}</span></li>`;
-  const funksjoner = [
-    [IC.upload,'Importer listen','Last opp en Excel-liste med gamle EPJ-ID-er og avdeling. Appen fordeler dem i en kø.'],
-    [IC.user,'Én bruker om gangen','Medarbeideren henter neste bruker, gjerne på mobilen. Ingen andre kan ta den samme imens.'],
-    [IC.check,'Sjekkliste med instruksjoner','Hvert punkt kan ha egen forklaring med bilder, så alle gjør det likt.'],
-    [IC.flag,'Avvik som følges opp','Det som ikke går, markeres som avvik med notat, og koordinator kvitterer ut når det er løst.'],
-    [IC.dash,'Live oversikt','Fremdrift per avdeling, oppdatert hos alle samtidig. Kan også vises på storskjerm uten innlogging.'],
-    [IC.download,'Rapport og eksport','Tidsbruk og status per avdeling, og alt kan lastes ned som Excel når dere er ferdige.'],
-  ];
   const etterpa = [
     [IC.check,'Test at alt virker','Når appen er oppe, er det dere som sjekker at den fungerer hos dere: logg inn, migrer noen testbrukere, og prøv sikkerhetskopi og gjenoppretting.'],
     [IC.user,'Start med en liten pilot','La noen få medarbeidere på en liten avdeling bruke den først. Juster sjekklisten og hjelpeteksten før alle slippes til.'],
@@ -2286,11 +2278,6 @@ function omCard(){
       <h3 class="om-h">Når den er oppe</h3>
       <p class="om-sub">Seks ting som gjør det trygt og ryddig. Ingen av dem tar lang tid. Mer i ${ext(`${REPO}#f%C3%B8r-dere-g%C3%A5r-live`, '«Før dere går live»')}.</p>
       <ul class="om-list">${etterpa.map(([ic,t,x])=>item(ic,t,x)).join('')}</ul>
-    </div>
-    <div class="card pad">
-      <h3 class="om-h">Hva appen gjør</h3>
-      <p class="om-sub">Den gjør den manuelle overgangen fra gammelt til nytt EPJ enklere å fordele, følge opp og kvittere ut. Selve journaldataene flyttes i EPJ-systemene, ikke her.</p>
-      <ul class="om-list">${funksjoner.map(([ic,t,x])=>item(ic,t,x)).join('')}</ul>
     </div>
     <div class="om-grid">
       <div class="card pad om-sec"><h3>Hva lagres</h3><dl class="om-facts">

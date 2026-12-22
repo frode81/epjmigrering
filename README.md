@@ -603,7 +603,7 @@ steg. Fanene bytter seg automatisk når brukerlisten er lastet opp.
   Den kan skrives ut eller lagres som PDF, og lastes ned som CSV.
 - **Om appen:** **Admin → Om appen** viser hvordan andre kan sette opp appen selv (knappen «Sett opp i Azure», Docker og
   lenke til veiledningen), hva de bør gjøre når den er oppe (teste selv, liten pilot, ta vare på `DATA_KEY`, IKT, én konto
-  per person, rydde etterpå), hva appen gjør, hva som lagres, hvordan den er laget, og utvikler, lisens og kildekode.
+  per person, rydde etterpå), hva som lagres, hvordan den er laget, og utvikler, lisens og kildekode.
 
 ## Roller
 
